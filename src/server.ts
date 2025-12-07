@@ -23,7 +23,7 @@ const statsSchema = {
     },
     ram: resourceSchema,
     gpu: {
-      oneOf: [resourceSchema, { type: "null" }],
+      oneOf: [{ type: "array", items: resourceSchema }, { type: "null" }],
     },
     disk: resourceSchema,
   },

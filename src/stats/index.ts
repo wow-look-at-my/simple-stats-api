@@ -8,7 +8,7 @@ export interface Stats {
     percent: number;
   };
   ram: RamStats;
-  gpu: GpuStats | null;
+  gpu: GpuStats[] | null;
   disk: DiskStats;
 }
 
