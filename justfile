@@ -1,8 +1,11 @@
 build:
     chronic docker compose build
 
-up: build
+up: build && test
     docker compose up -d --force-recreate --wait
+
+test:
+    chronic bats tests/
 
 alias restart := up
 

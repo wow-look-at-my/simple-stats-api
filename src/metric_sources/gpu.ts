@@ -1,6 +1,5 @@
 import koffi from "koffi";
-import { Metric } from "../Metric.js";
-import { MetricSource } from "../MetricSource.js";
+import { MetricSource, VariableMetric, ConstantMetric, ValueType } from "../metrics/index.js";
 
 let nvmlShutdown: (() => number) | null = null;
 let nvmlDeviceGetUtilizationRates: ((device: unknown, util: { gpu: number; memory: number }) => number) | null = null;
@@ -8,15 +7,14 @@ let nvmlDeviceGetMemoryInfo: ((device: unknown, mem: { total: bigint; free: bigi
 let shutdownCalled = false;
 
 class GpuSource extends MetricSource {
-  private percent: Metric;
-  private usedGb: Metric;
-  private totalGb: Metric;
+  private percent: VariableMetric;
+  private used: VariableMetric;
+  private total: ConstantMetric | null = null;
 
   constructor(private index: number, private handle: unknown) {
     super();
-    this.percent = this.metric(`gpu/${index}/percent`, 0, 100);
-    this.usedGb = this.metric(`gpu/${index}/used_gb`, 0, null);
-    this.totalGb = this.metric(`gpu/${index}/total_gb`, null, null);
+    this.percent = this.variable(`gpu/${index}/percent`, ValueType.Percent, [0, 100]);
+    this.used = this.variable(`gpu/${index}/used`, ValueType.Bytes);
   }
 
   async update() {
@@ -28,9 +26,10 @@ class GpuSource extends MetricSource {
     const memInfo = { total: 0n, free: 0n, used: 0n };
     if (nvmlDeviceGetMemoryInfo(this.handle, memInfo) !== 0) return;
 
+    if (!this.total) this.total = this.constant(`gpu/${this.index}/total`, Number(memInfo.total), ValueType.Bytes);
+
     this.percent.updateValue(utilization.gpu);
-    this.usedGb.updateValue(Number(memInfo.used) / 1024 / 1024 / 1024);
-    this.totalGb.updateValue(Number(memInfo.total) / 1024 / 1024 / 1024);
+    this.used.updateValue(Number(memInfo.used));
   }
 
   async [Symbol.asyncDispose]() {
