@@ -1,16 +1,45 @@
 import koffi from "koffi";
+import { Metric } from "../Metric.js";
+import { MetricSource } from "../MetricSource.js";
 
-export interface GpuStats {
-  percent: number;
-  used_gb: number;
-  total_gb: number;
-}
-
-let initialized = false;
-let deviceHandles: unknown[] = [];
 let nvmlShutdown: (() => number) | null = null;
 let nvmlDeviceGetUtilizationRates: ((device: unknown, util: { gpu: number; memory: number }) => number) | null = null;
 let nvmlDeviceGetMemoryInfo: ((device: unknown, mem: { total: bigint; free: bigint; used: bigint }) => number) | null = null;
+let shutdownCalled = false;
+
+class GpuSource extends MetricSource {
+  private percent: Metric;
+  private usedGb: Metric;
+  private totalGb: Metric;
+
+  constructor(private index: number, private handle: unknown) {
+    super();
+    this.percent = this.metric(`gpu/${index}/percent`, 0, 100);
+    this.usedGb = this.metric(`gpu/${index}/used_gb`, 0, null);
+    this.totalGb = this.metric(`gpu/${index}/total_gb`, null, null);
+  }
+
+  async update() {
+    if (!nvmlDeviceGetUtilizationRates || !nvmlDeviceGetMemoryInfo) return;
+
+    const utilization = { gpu: 0, memory: 0 };
+    if (nvmlDeviceGetUtilizationRates(this.handle, utilization) !== 0) return;
+
+    const memInfo = { total: 0n, free: 0n, used: 0n };
+    if (nvmlDeviceGetMemoryInfo(this.handle, memInfo) !== 0) return;
+
+    this.percent.updateValue(utilization.gpu);
+    this.usedGb.updateValue(Number(memInfo.used) / 1024 / 1024 / 1024);
+    this.totalGb.updateValue(Number(memInfo.total) / 1024 / 1024 / 1024);
+  }
+
+  async [Symbol.asyncDispose]() {
+    if (nvmlShutdown && !shutdownCalled) {
+      shutdownCalled = true;
+      nvmlShutdown();
+    }
+  }
+}
 
 try {
   const nvml = koffi.load("/usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1");
@@ -31,44 +60,11 @@ try {
       for (let i = 0; i < countPtr[0]; i++) {
         const devicePtr: unknown[] = [null];
         if (nvmlDeviceGetHandleByIndex(i, devicePtr) === 0) {
-          deviceHandles.push(devicePtr[0]);
+          MetricSource.register(new GpuSource(i, devicePtr[0]));
         }
-      }
-      if (deviceHandles.length > 0) {
-        initialized = true;
       }
     }
   }
-
-  if (initialized) {
-    process.on("exit", () => nvmlShutdown?.());
-    process.on("SIGINT", () => { nvmlShutdown?.(); process.exit(0); });
-    process.on("SIGTERM", () => { nvmlShutdown?.(); process.exit(0); });
-  }
 } catch (err) {
   console.log("NVML not available:", err);
-}
-
-export function getGpuStats(): GpuStats[] | null {
-  if (!initialized || deviceHandles.length === 0 || !nvmlDeviceGetUtilizationRates || !nvmlDeviceGetMemoryInfo) {
-    return null;
-  }
-
-  const results: GpuStats[] = [];
-
-  for (const handle of deviceHandles) {
-    const utilization = { gpu: 0, memory: 0 };
-    if (nvmlDeviceGetUtilizationRates(handle, utilization) !== 0) continue;
-
-    const memInfo = { total: 0n, free: 0n, used: 0n };
-    if (nvmlDeviceGetMemoryInfo(handle, memInfo) !== 0) continue;
-
-    results.push({
-      percent: utilization.gpu,
-      used_gb: Math.round((Number(memInfo.used) / 1024 / 1024 / 1024) * 10) / 10,
-      total_gb: Math.round((Number(memInfo.total) / 1024 / 1024 / 1024) * 10) / 10,
-    });
-  }
-
-  return results.length > 0 ? results : null;
 }
