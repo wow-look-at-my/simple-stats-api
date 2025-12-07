@@ -1,5 +1,5 @@
 import Fastify from "fastify";
-import { getHistory, getLatest } from "./history.js";
+import { getHistory, getLatest, getAverage, getMin, getMax } from "./history.js";
 
 const PORT = 3847;
 
@@ -55,6 +55,9 @@ function jsonEndpoint<T>(
 
 jsonEndpoint("/api/v1/health", { type: "object", properties: { status: { type: "string" } } }, () => ({ status: "ok" }));
 jsonEndpoint("/api/v1/history", historySchema, getHistory);
+jsonEndpoint("/api/v1/average", statsSchema, () => getAverage() ?? { error: "No data yet" });
+jsonEndpoint("/api/v1/min", statsSchema, () => getMin() ?? { error: "No data yet" });
+jsonEndpoint("/api/v1/max", statsSchema, () => getMax() ?? { error: "No data yet" });
 
 fastify.get("/api/v1/current.json", {
   schema: {
