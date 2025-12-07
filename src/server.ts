@@ -37,36 +37,33 @@ const historyEntrySchema = {
   },
 } as const;
 
+const historySchema = {
+  type: "array",
+  items: historyEntrySchema,
+} as const;
+
 const fastify = Fastify();
 
-fastify.get("/api/v1/health.json", {
-  schema: {
-    response: {
-      200: {
-        type: "object",
-        properties: {
-          status: { type: "string" },
-        },
-      },
-    },
-  },
-}, async () => {
-  return { status: "ok" };
-});
+function jsonEndpoint<T>(
+  path: string,
+  schema: object,
+  handler: () => T | Promise<T>,
+) {
+  fastify.get(`${path}.json`, { schema: { response: { 200: schema } } }, handler);
+  fastify.get(`${path}.schema.json`, async () => schema);
+}
+
+jsonEndpoint("/api/v1/health", { type: "object", properties: { status: { type: "string" } } }, () => ({ status: "ok" }));
+jsonEndpoint("/api/v1/history", historySchema, getHistory);
 
 fastify.get("/api/v1/current.json", {
   schema: {
     response: {
       200: statsSchema,
-      503: {
-        type: "object",
-        properties: {
-          error: { type: "string" },
-        },
-      },
+      503: { type: "object", properties: { error: { type: "string" } } },
     },
   },
-}, async (request, reply) => {
+}, async (_request, reply) => {
   const latest = getLatest();
   if (!latest) {
     reply.code(503);
@@ -74,19 +71,7 @@ fastify.get("/api/v1/current.json", {
   }
   return latest;
 });
-
-fastify.get("/api/v1/history.json", {
-  schema: {
-    response: {
-      200: {
-        type: "array",
-        items: historyEntrySchema,
-      },
-    },
-  },
-}, async () => {
-  return getHistory();
-});
+fastify.get("/api/v1/current.schema.json", async () => statsSchema);
 
 fastify.listen({ port: PORT, host: "0.0.0.0" }).then((address) => {
   console.log(`Stats server running at ${address}`);
