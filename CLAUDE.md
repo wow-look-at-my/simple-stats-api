@@ -16,32 +16,56 @@ The container runs on port 3847. Tests use curl against the live API.
 
 ## Architecture
 
-This is a Fastify-based system metrics API that collects hardware stats from Linux `/proc`, `/sys`, and NVIDIA NVML, exposing them as JSON with rich metadata (history, averages, standard deviation, ranges).
+Go-based system metrics API that collects hardware stats from Linux `/proc`, `/sys`, and NVIDIA NVML, exposing them as JSON with rich metadata (history, averages, standard deviation, ranges).
 
-### Metric Source Pattern
+### Project Structure
 
-New metric sources are created by extending `MetricSource` in `src/metric_sources/`:
-
-```typescript
-class MySource extends MetricSource {
-  private myMetric = this.variable("category/name", ValueType.Percent, [0, 100]);
-
-  async update() {
-    this.myMetric.updateValue(someValue);
-  }
-}
-MetricSource.register(new MySource());
+```
+cmd/stats-api/main.go     # Entry point, graceful shutdown
+internal/
+  metrics/                # Core metrics framework
+    types.go              # Metric, ValueType, Range, MetricJSON
+    registry.go           # Global registry with RWMutex
+    variable.go           # VariableMetric with history
+    constant.go           # ConstantMetric (immutable)
+    history.go            # Circular buffer, lazy avg/stddev
+  sources/                # Metric collectors
+    manager.go            # Source interface, tick loop
+    cpu.go, ram.go, disk.go, gpu.go, self.go
+  api/                    # HTTP layer
+    router.go, handlers.go, schema.go
 ```
 
-- `variable()` creates metrics that change over time (tracks history, avg, stddev)
-- `constant()` creates metrics that never change (like total RAM)
-- Paths use `/` separators and support arrays via numeric indices (e.g., `gpu/0/memory`)
-- Sources are imported in `src/metric_sources/index.ts`
+### Adding New Metric Sources
+
+Implement the `Source` interface in `internal/sources/`:
+
+```go
+type MySource struct {
+    myMetric *metrics.VariableMetric
+}
+
+func NewMySource() *MySource {
+    s := &MySource{}
+    s.myMetric = metrics.NewVariableMetric("category/name", metrics.ValueTypePercent, &metrics.Range{0, 100})
+    metrics.Global().RegisterVariable(s.myMetric)
+    return s
+}
+
+func (s *MySource) Update(ctx context.Context) error {
+    s.myMetric.UpdateValue(someValue)
+    return nil
+}
+
+func (s *MySource) Close() error { return nil }
+```
+
+Register in `cmd/stats-api/main.go`: `manager.Register(sources.NewMySource())`
 
 ### Metric Types
 
-- `ValueType.Percent`, `Bytes`, `Time`, `Count`
-- `rangePossible` defines min/max bounds; if set, `percent` is auto-calculated
+- `ValueTypePercent`, `ValueTypeBytes`, `ValueTypeTime`, `ValueTypeCount`
+- `RangePossible` defines min/max bounds; if set, `percent` is auto-calculated
 - History is a circular buffer (300 samples at 1-second intervals)
 
 ### API Endpoints
@@ -54,4 +78,4 @@ MetricSource.register(new MySource());
 
 Container mounts `/proc` and `/mnt/user` as read-only at `/host/` prefix. GPU access requires NVIDIA runtime. The `HOST_PROC` environment variable points to `/host/proc`.
 
-Memory limit is 64 MiB; typical usage is ~52 MiB (82%).
+Memory limit is 32 MiB; typical usage is ~3.5 MiB (11%).

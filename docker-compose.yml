@@ -2,12 +2,7 @@ services:
   stats-api:
     build:
       context: .
-      dockerfile_inline: |
-        FROM node:22-slim
-        WORKDIR /app
-        COPY package.json tsconfig.json ./
-        COPY src ./src
-        RUN npm install && npx tsc
+      dockerfile: Dockerfile.go
     container_name: system-stats-api
     restart: unless-stopped
     ports:
@@ -17,11 +12,10 @@ services:
       - /mnt/user:/host/mnt/user:ro
     environment:
       - HOST_PROC=/host/proc
-    command: ["node", "dist/server.js"]
     deploy:
       resources:
         limits:
-          memory: 64M
+          memory: 32M
         reservations:
           devices:
             - driver: nvidia
