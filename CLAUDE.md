@@ -53,3 +53,5 @@ MetricSource.register(new MySource());
 ## Docker Notes
 
 Container mounts `/proc` and `/mnt/user` as read-only at `/host/` prefix. GPU access requires NVIDIA runtime. The `HOST_PROC` environment variable points to `/host/proc`.
+
+Memory limit is 64 MiB; typical usage is ~52 MiB (82%).
