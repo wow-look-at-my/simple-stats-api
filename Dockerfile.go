@@ -8,8 +8,8 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=1 go build -ldflags="-s -w" -o /stats-api ./cmd/stats-api
 
-# Runtime stage - need glibc for NVML
-FROM debian:bookworm-slim
+# Runtime stage
+FROM ubuntu:24.04
 
 WORKDIR /app
 COPY --from=builder /stats-api /app/stats-api
