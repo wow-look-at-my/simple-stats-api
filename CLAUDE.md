@@ -18,6 +18,8 @@ The container runs on port 3847. Tests use curl against the live API.
 
 Go-based system metrics API that collects hardware stats from Linux `/proc`, `/sys`, and NVIDIA NVML, exposing them as JSON with rich metadata (history, averages, standard deviation, ranges).
 
+Single external dependency: `github.com/NVIDIA/go-nvml` for GPU monitoring. Everything else uses the Go standard library.
+
 ### Project Structure
 
 ```
@@ -34,7 +36,18 @@ internal/
     cpu.go, ram.go, disk.go, gpu.go, self.go
   api/                    # HTTP layer
     router.go, handlers.go, schema.go
+tests/                    # BATS integration tests
+  api.bats                # Test cases against live API
+  reference-*.json        # Example API responses
 ```
+
+### Key Design Patterns
+
+- **Thread safety**: RWMutex on the global registry and each variable metric
+- **Circular buffer**: 300-sample history (5 minutes at 1-second intervals), newest first. `History()` returns all except the newest sample
+- **Lazy stats**: Average and standard deviation are computed on read, not on write
+- **Flat-to-nested conversion**: Metrics register with flat paths (e.g., `cpu/percent`) and the API converts them to nested JSON objects. Numeric path segments create arrays (used for GPU indexing)
+- **Optional GPU**: `InitGPUSources()` gracefully falls back if NVML is unavailable
 
 ### Adding New Metric Sources
 
@@ -62,6 +75,8 @@ func (s *MySource) Close() error { return nil }
 
 Register in `cmd/stats-api/main.go`: `manager.Register(sources.NewMySource())`
 
+For constant metrics (values that don't change), use `metrics.NewConstantMetric()` and `registry.RegisterConstant()` instead.
+
 ### Metric Types
 
 - `ValueTypePercent`, `ValueTypeBytes`, `ValueTypeTime`, `ValueTypeCount`
@@ -70,12 +85,32 @@ Register in `cmd/stats-api/main.go`: `manager.Register(sources.NewMySource())`
 
 ### API Endpoints
 
-- `/api/v1/stats.json` - All metrics with metadata
-- `/api/v1/stats.schema.json` - JSON Schema for validation
+- `/api/v1/stats.json` - All metrics with metadata (Cache-Control: max-age=1)
+- `/api/v1/stats.schema.json` - Dynamically generated JSON Schema
 - `/api/v1/health.json` - Health check
+- `/`, `/api`, `/api/v1` - Redirect chain to stats endpoint
+- CORS enabled for all origins
+
+## Testing
+
+Tests are BATS (Bash Automated Testing System) integration tests that run against the live container. They validate:
+- Health endpoint response
+- Stats response structure (schema link, sampling metadata, metrics)
+- CPU metric fields and value types
+- Redirect chain behavior
+
+Reference JSON files in `tests/` document the expected response shapes.
 
 ## Docker Notes
 
+Multi-stage build: Go 1.22 builder with `CGO_ENABLED=1` (required for syscall), then NVIDIA CUDA 12.6.3 base runtime.
+
 Container mounts `/proc` and `/mnt/user` as read-only at `/host/` prefix. GPU access requires NVIDIA runtime. The `HOST_PROC` environment variable points to `/host/proc`.
 
-Memory limit is 32 MiB; typical usage is ~3.5 MiB (11%).
+Memory limit is 64 MiB; typical usage is ~3.5 MiB.
+
+## CI/CD
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push:
+1. Builds container, starts it, runs BATS tests
+2. On `go-rewrite` branch: publishes to GHCR with SHA and `latest` tags
