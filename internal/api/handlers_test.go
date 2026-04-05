@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/testify/assert"
+	"github.com/wow-look-at-my/testify/require"
 )
 
 func TestHealthHandler(t *testing.T) {
@@ -15,20 +17,16 @@ func TestHealthHandler(t *testing.T) {
 
 	HealthHandler(w, req)
 
-	if w.Code != http.StatusOK {
-		t.Errorf("expected 200, got %d", w.Code)
-	}
-	if ct := w.Header().Get("Content-Type"); ct != "application/json" {
-		t.Errorf("expected application/json, got %s", ct)
-	}
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	ct := w.Header().Get("Content-Type")
+	assert.Equal(t, "application/json", ct)
 
 	var resp map[string]string
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("invalid json: %v", err)
-	}
-	if resp["status"] != "ok" {
-		t.Errorf("expected status ok, got %s", resp["status"])
-	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+
+	assert.Equal(t, "ok", resp["status"])
+
 }
 
 func TestStatsHandler(t *testing.T) {
@@ -43,29 +41,22 @@ func TestStatsHandler(t *testing.T) {
 
 	StatsHandler(w, req)
 
-	if w.Code != http.StatusOK {
-		t.Errorf("expected 200, got %d", w.Code)
-	}
-	if cc := w.Header().Get("Cache-Control"); cc != "max-age=1" {
-		t.Errorf("expected Cache-Control max-age=1, got %s", cc)
-	}
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	cc := w.Header().Get("Cache-Control")
+	assert.Equal(t, "max-age=1", cc)
 
 	var resp StatsResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("invalid json: %v", err)
-	}
-	if resp.Schema != "http://localhost:3847/api/v1/stats.schema.json" {
-		t.Errorf("unexpected schema: %s", resp.Schema)
-	}
-	if resp.Sampling.IntervalSeconds != 1 {
-		t.Errorf("expected intervalSeconds 1, got %d", resp.Sampling.IntervalSeconds)
-	}
-	if resp.Sampling.MaxHistorySize != 300 {
-		t.Errorf("expected maxHistorySize 300, got %d", resp.Sampling.MaxHistorySize)
-	}
-	if resp.Metrics == nil {
-		t.Fatal("expected non-nil metrics")
-	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+
+	assert.Equal(t, "http://localhost:3847/api/v1/stats.schema.json", resp.Schema)
+
+	assert.Equal(t, 1, resp.Sampling.IntervalSeconds)
+
+	assert.Equal(t, 300, resp.Sampling.MaxHistorySize)
+
+	require.NotNil(t, resp.Metrics)
+
 }
 
 func TestBuildNestedMetrics(t *testing.T) {
@@ -77,24 +68,21 @@ func TestBuildNestedMetrics(t *testing.T) {
 
 	// cpu should be an object with percent key
 	cpu, ok := result["cpu"].(map[string]interface{})
-	if !ok {
-		t.Fatal("expected cpu to be a map")
-	}
-	if _, ok := cpu["percent"]; !ok {
-		t.Error("expected cpu.percent to exist")
-	}
+	require.True(t, ok)
+
+	_, ok = cpu["percent"]
+	assert.True(t, ok)
 
 	// ram should have used and total
 	ram, ok := result["ram"].(map[string]interface{})
-	if !ok {
-		t.Fatal("expected ram to be a map")
-	}
-	if _, ok := ram["used"]; !ok {
-		t.Error("expected ram.used to exist")
-	}
-	if _, ok := ram["total"]; !ok {
-		t.Error("expected ram.total to exist")
-	}
+	require.True(t, ok)
+
+	_, ok = ram["used"]
+	assert.True(t, ok)
+
+	_, ok = ram["total"]
+	assert.True(t, ok)
+
 }
 
 func TestBuildNestedMetricsWithArray(t *testing.T) {
@@ -105,37 +93,32 @@ func TestBuildNestedMetricsWithArray(t *testing.T) {
 	result := buildNestedMetrics([]metrics.Metric{m1, m2, m3})
 
 	gpu, ok := result["gpu"].([]interface{})
-	if !ok {
-		t.Fatal("expected gpu to be an array")
-	}
-	if len(gpu) != 2 {
-		t.Fatalf("expected 2 GPU entries, got %d", len(gpu))
-	}
+	require.True(t, ok)
+
+	require.Equal(t, 2, len(gpu))
 
 	gpu0, ok := gpu[0].(map[string]interface{})
-	if !ok {
-		t.Fatal("expected gpu[0] to be a map")
-	}
-	if _, ok := gpu0["utilization"]; !ok {
-		t.Error("expected gpu[0].utilization")
-	}
-	if _, ok := gpu0["vram"]; !ok {
-		t.Error("expected gpu[0].vram")
-	}
+	require.True(t, ok)
+
+	_, ok = gpu0["utilization"]
+	assert.True(t, ok)
+
+	_, ok = gpu0["vram"]
+	assert.True(t, ok)
+
 }
 
 func TestSetNestedValueEmptyParts(t *testing.T) {
 	root := make(map[string]interface{})
 	setNestedValue(root, []string{}, "val")
-	if len(root) != 0 {
-		t.Error("expected empty map for empty parts")
-	}
+	assert.Equal(t, 0, len(root))
+
 }
 
 func TestIsNumeric(t *testing.T) {
 	tests := []struct {
-		input string
-		want  bool
+		input	string
+		want	bool
 	}{
 		{"0", true},
 		{"123", true},
@@ -144,9 +127,9 @@ func TestIsNumeric(t *testing.T) {
 		{"1a", false},
 	}
 	for _, tc := range tests {
-		if got := isNumeric(tc.input); got != tc.want {
-			t.Errorf("isNumeric(%q) = %v, want %v", tc.input, got, tc.want)
-		}
+		got := isNumeric(tc.input)
+		assert.Equal(t, tc.want, got)
+
 	}
 }
 
@@ -154,15 +137,12 @@ func TestWriteJSON(t *testing.T) {
 	w := httptest.NewRecorder()
 	writeJSON(w, map[string]int{"a": 1})
 
-	if ct := w.Header().Get("Content-Type"); ct != "application/json" {
-		t.Errorf("expected application/json, got %s", ct)
-	}
+	ct := w.Header().Get("Content-Type")
+	assert.Equal(t, "application/json", ct)
 
 	var resp map[string]int
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("invalid json: %v", err)
-	}
-	if resp["a"] != 1 {
-		t.Errorf("expected a=1, got %d", resp["a"])
-	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+
+	assert.Equal(t, 1, resp["a"])
+
 }

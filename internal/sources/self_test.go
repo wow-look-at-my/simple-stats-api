@@ -3,26 +3,23 @@ package sources
 import (
 	"context"
 	"testing"
+	"github.com/wow-look-at-my/testify/assert"
+	"github.com/wow-look-at-my/testify/require"
 )
 
 func TestSelfSourceUpdate(t *testing.T) {
 	s := NewSelfSource()
-	if err := s.Update(context.Background()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	require.NoError(t, s.Update(context.Background()))
 
 	// HeapAlloc and Alloc should be non-zero after update
-	if s.heapAlloc.Value() == 0 {
-		t.Error("expected non-zero heap_alloc")
-	}
-	if s.alloc.Value() == 0 {
-		t.Error("expected non-zero alloc")
-	}
+	assert.NotEqual(t, float64(0), s.heapAlloc.Value())
+
+	assert.NotEqual(t, float64(0), s.alloc.Value())
+
 }
 
 func TestSelfSourceClose(t *testing.T) {
 	s := NewSelfSource()
-	if err := s.Close(); err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
+	assert.NoError(t, s.Close())
+
 }

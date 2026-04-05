@@ -3,57 +3,47 @@ package metrics
 import (
 	"math"
 	"testing"
+	"github.com/wow-look-at-my/testify/assert"
+	"github.com/wow-look-at-my/testify/require"
 )
 
 func TestNewValueHistory(t *testing.T) {
 	h := NewValueHistory()
-	if h.count != 0 {
-		t.Errorf("expected count 0, got %d", h.count)
-	}
-	if h.Avg() != nil {
-		t.Error("expected nil avg for empty history")
-	}
-	if h.Stddev() != nil {
-		t.Error("expected nil stddev for empty history")
-	}
-	if h.ObservedMin() != nil {
-		t.Error("expected nil observed min")
-	}
-	if h.ObservedMax() != nil {
-		t.Error("expected nil observed max")
-	}
+	assert.Equal(t, 0, h.count)
+
+	assert.Nil(t, h.Avg())
+
+	assert.Nil(t, h.Stddev())
+
+	assert.Nil(t, h.ObservedMin())
+
+	assert.Nil(t, h.ObservedMax())
+
 	hist := h.History()
-	if len(hist) != 0 {
-		t.Errorf("expected empty history, got %d", len(hist))
-	}
+	assert.Equal(t, 0, len(hist))
+
 }
 
 func TestSampleAndHistory(t *testing.T) {
 	h := NewValueHistory()
 	h.Sample(10)
 	// Single sample: History() returns all except newest → empty
-	if got := h.History(); len(got) != 0 {
-		t.Errorf("expected empty history with 1 sample, got %d", len(got))
-	}
+	got := h.History()
+	assert.Equal(t, 0, len(got))
 
 	h.Sample(20)
 	hist := h.History()
-	if len(hist) != 1 {
-		t.Fatalf("expected 1 history entry, got %d", len(hist))
-	}
-	if hist[0] != 10 {
-		t.Errorf("expected history[0]=10, got %f", hist[0])
-	}
+	require.Equal(t, 1, len(hist))
+
+	assert.Equal(t, float64(10), hist[0])
 
 	h.Sample(30)
 	hist = h.History()
-	if len(hist) != 2 {
-		t.Fatalf("expected 2 history entries, got %d", len(hist))
-	}
+	require.Equal(t, 2, len(hist))
+
 	// Newest first: buffer is [30, 20, 10], History returns [20, 10]
-	if hist[0] != 20 || hist[1] != 10 {
-		t.Errorf("unexpected history: %v", hist)
-	}
+	assert.False(t, hist[0] != 20 || hist[1] != 10)
+
 }
 
 func TestCircularBufferOverflow(t *testing.T) {
@@ -61,13 +51,11 @@ func TestCircularBufferOverflow(t *testing.T) {
 	for i := 0; i < HistorySize+10; i++ {
 		h.Sample(float64(i))
 	}
-	if h.count != HistorySize {
-		t.Errorf("expected count %d, got %d", HistorySize, h.count)
-	}
+	assert.Equal(t, HistorySize, h.count)
+
 	hist := h.History()
-	if len(hist) != HistorySize-1 {
-		t.Errorf("expected %d history entries, got %d", HistorySize-1, len(hist))
-	}
+	assert.Equal(t, HistorySize-1, len(hist))
+
 }
 
 func TestObservedMinMax(t *testing.T) {
@@ -76,12 +64,10 @@ func TestObservedMinMax(t *testing.T) {
 	h.Sample(10)
 	h.Sample(90)
 
-	if *h.ObservedMin() != 10 {
-		t.Errorf("expected min 10, got %f", *h.ObservedMin())
-	}
-	if *h.ObservedMax() != 90 {
-		t.Errorf("expected max 90, got %f", *h.ObservedMax())
-	}
+	assert.Equal(t, float64(10), *h.ObservedMin())
+
+	assert.Equal(t, float64(90), *h.ObservedMax())
+
 }
 
 func TestAvgAndStddev(t *testing.T) {
@@ -91,17 +77,14 @@ func TestAvgAndStddev(t *testing.T) {
 	h.Sample(30)
 
 	avg := *h.Avg()
-	if avg != 20 {
-		t.Errorf("expected avg 20, got %f", avg)
-	}
+	assert.Equal(t, float64(20), avg)
 
 	// Population stddev of [30, 20, 10]
 	// variance = ((30-20)^2 + (20-20)^2 + (10-20)^2) / 3 = 200/3
 	expected := math.Sqrt(200.0 / 3.0)
 	stddev := *h.Stddev()
-	if math.Abs(stddev-expected) > 0.0001 {
-		t.Errorf("expected stddev %f, got %f", expected, stddev)
-	}
+	assert.LessOrEqual(t, math.Abs(stddev-expected), 0.0001)
+
 }
 
 func TestLazyCacheInvalidation(t *testing.T) {
@@ -114,7 +97,6 @@ func TestLazyCacheInvalidation(t *testing.T) {
 	h.Sample(30)
 	avg2 := *h.Avg()
 
-	if avg1 == avg2 {
-		t.Error("avg should change after new sample")
-	}
+	assert.NotEqual(t, avg2, avg1)
+
 }

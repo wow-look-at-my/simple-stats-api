@@ -4,15 +4,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"github.com/wow-look-at-my/testify/assert"
 )
 
 func TestRouterRedirects(t *testing.T) {
 	router := NewRouter()
 
 	tests := []struct {
-		path       string
-		wantCode   int
-		wantTarget string
+		path		string
+		wantCode	int
+		wantTarget	string
 	}{
 		{"/", http.StatusFound, "/api"},
 		{"/api", http.StatusFound, "/api/v1"},
@@ -24,12 +25,11 @@ func TestRouterRedirects(t *testing.T) {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 
-		if w.Code != tc.wantCode {
-			t.Errorf("%s: expected %d, got %d", tc.path, tc.wantCode, w.Code)
-		}
-		if loc := w.Header().Get("Location"); loc != tc.wantTarget {
-			t.Errorf("%s: expected Location %s, got %s", tc.path, tc.wantTarget, loc)
-		}
+		assert.Equal(t, tc.wantCode, w.Code)
+
+		loc := w.Header().Get("Location")
+		assert.Equal(t, tc.wantTarget, loc)
+
 	}
 }
 
@@ -40,15 +40,14 @@ func TestRouterCORS(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
-	if w.Code != http.StatusNoContent {
-		t.Errorf("expected 204 for OPTIONS, got %d", w.Code)
-	}
-	if origin := w.Header().Get("Access-Control-Allow-Origin"); origin != "*" {
-		t.Errorf("expected CORS origin *, got %s", origin)
-	}
-	if methods := w.Header().Get("Access-Control-Allow-Methods"); methods != "*" {
-		t.Errorf("expected CORS methods *, got %s", methods)
-	}
+	assert.Equal(t, http.StatusNoContent, w.Code)
+
+	origin := w.Header().Get("Access-Control-Allow-Origin")
+	assert.Equal(t, "*", origin)
+
+	methods := w.Header().Get("Access-Control-Allow-Methods")
+	assert.Equal(t, "*", methods)
+
 }
 
 func TestRouterHealthEndpoint(t *testing.T) {
@@ -58,9 +57,8 @@ func TestRouterHealthEndpoint(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
-	if w.Code != http.StatusOK {
-		t.Errorf("expected 200, got %d", w.Code)
-	}
+	assert.Equal(t, http.StatusOK, w.Code)
+
 }
 
 func TestRouterNotFound(t *testing.T) {
@@ -70,7 +68,6 @@ func TestRouterNotFound(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
-	if w.Code != http.StatusNotFound {
-		t.Errorf("expected 404, got %d", w.Code)
-	}
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
 }

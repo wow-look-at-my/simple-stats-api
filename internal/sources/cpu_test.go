@@ -5,50 +5,42 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"github.com/wow-look-at-my/testify/assert"
+	"github.com/wow-look-at-my/testify/require"
 )
 
 func TestCPUSourceUpdate(t *testing.T) {
 	// Create a fake /proc/stat
 	dir := t.TempDir()
 	statContent := "cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 100 0 50 800 50 0 0 0 0 0\n"
-	if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(statContent), 0644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "stat"), []byte(statContent), 0644))
 
 	s := NewCPUSource(dir, 1)
 
 	// First update: sets baseline, no value yet
-	if err := s.Update(context.Background()); err != nil {
-		t.Fatalf("first update: %v", err)
-	}
+	require.NoError(t, s.Update(context.Background()))
 
 	// Update stat with more usage
 	statContent2 := "cpu  200 0 100 900 50 0 0 0 0 0\ncpu0 200 0 100 900 50 0 0 0 0 0\n"
-	if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(statContent2), 0644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "stat"), []byte(statContent2), 0644))
 
 	// Second update: should compute CPU usage
-	if err := s.Update(context.Background()); err != nil {
-		t.Fatalf("second update: %v", err)
-	}
+	require.NoError(t, s.Update(context.Background()))
 
 	val := s.percent.Value()
-	if val <= 0 {
-		t.Errorf("expected positive CPU percent, got %f", val)
-	}
+	assert.Greater(t, val, float64(0))
+
 }
 
 func TestCPUSourceMissingFile(t *testing.T) {
 	s := NewCPUSource("/nonexistent", 1)
-	if err := s.Update(context.Background()); err == nil {
-		t.Error("expected error for missing proc path")
-	}
+	err := s.Update(context.Background())
+	assert.NotNil(t, err)
+
 }
 
 func TestCPUSourceClose(t *testing.T) {
 	s := NewCPUSource("/tmp", 1)
-	if err := s.Close(); err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
+	assert.NoError(t, s.Close())
+
 }

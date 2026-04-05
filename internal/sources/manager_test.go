@@ -5,13 +5,14 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"github.com/wow-look-at-my/testify/assert"
 )
 
 type mockSource struct {
-	updateCount atomic.Int32
-	closeCount  atomic.Int32
-	updateErr   error
-	closeErr    error
+	updateCount	atomic.Int32
+	closeCount	atomic.Int32
+	updateErr	error
+	closeErr	error
 }
 
 func (m *mockSource) Update(ctx context.Context) error {
@@ -33,12 +34,10 @@ func TestManagerRegisterAndTick(t *testing.T) {
 
 	mgr.Tick(context.Background())
 
-	if s1.updateCount.Load() != 1 {
-		t.Errorf("expected s1 update count 1, got %d", s1.updateCount.Load())
-	}
-	if s2.updateCount.Load() != 1 {
-		t.Errorf("expected s2 update count 1, got %d", s2.updateCount.Load())
-	}
+	assert.Equal(t, int32(1), s1.updateCount.Load())
+
+	assert.Equal(t, int32(1), s2.updateCount.Load())
+
 }
 
 func TestManagerTickHandlesErrors(t *testing.T) {
@@ -49,9 +48,8 @@ func TestManagerTickHandlesErrors(t *testing.T) {
 	// Should not panic
 	mgr.Tick(context.Background())
 
-	if s.updateCount.Load() != 1 {
-		t.Errorf("expected update count 1, got %d", s.updateCount.Load())
-	}
+	assert.Equal(t, int32(1), s.updateCount.Load())
+
 }
 
 func TestManagerClose(t *testing.T) {
@@ -62,16 +60,12 @@ func TestManagerClose(t *testing.T) {
 	mgr.Register(s2)
 
 	err := mgr.Close()
-	if err == nil {
-		t.Error("expected error from Close")
-	}
+	assert.NotNil(t, err)
 
-	if s1.closeCount.Load() != 1 {
-		t.Errorf("expected s1 close count 1, got %d", s1.closeCount.Load())
-	}
-	if s2.closeCount.Load() != 1 {
-		t.Errorf("expected s2 close count 1, got %d", s2.closeCount.Load())
-	}
+	assert.Equal(t, int32(1), s1.closeCount.Load())
+
+	assert.Equal(t, int32(1), s2.closeCount.Load())
+
 }
 
 func TestManagerRunContextCancel(t *testing.T) {
@@ -80,12 +74,11 @@ func TestManagerRunContextCancel(t *testing.T) {
 	mgr.Register(s)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // cancel immediately
+	cancel()	// cancel immediately
 
-	mgr.Run(ctx) // should return promptly
+	mgr.Run(ctx)	// should return promptly
 
 	// At least the initial tick should have run
-	if s.updateCount.Load() < 1 {
-		t.Error("expected at least 1 update from initial tick")
-	}
+	assert.GreaterOrEqual(t, s.updateCount.Load(), int32(1))
+
 }

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/testify/assert"
+	"github.com/wow-look-at-my/testify/require"
 )
 
 func TestSchemaHandler(t *testing.T) {
@@ -15,20 +17,15 @@ func TestSchemaHandler(t *testing.T) {
 
 	SchemaHandler(w, req)
 
-	if w.Code != http.StatusOK {
-		t.Errorf("expected 200, got %d", w.Code)
-	}
+	assert.Equal(t, http.StatusOK, w.Code)
 
 	var schema map[string]interface{}
-	if err := json.Unmarshal(w.Body.Bytes(), &schema); err != nil {
-		t.Fatalf("invalid json: %v", err)
-	}
-	if schema["$schema"] != "http://json-schema.org/draft-07/schema#" {
-		t.Errorf("unexpected $schema: %v", schema["$schema"])
-	}
-	if schema["type"] != "object" {
-		t.Errorf("expected type object, got %v", schema["type"])
-	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &schema))
+
+	assert.Equal(t, "http://json-schema.org/draft-07/schema#", schema["$schema"])
+
+	assert.Equal(t, "object", schema["type"])
+
 }
 
 func TestBuildNestedSchema(t *testing.T) {
@@ -39,34 +36,28 @@ func TestBuildNestedSchema(t *testing.T) {
 
 	// cpu should be an object schema with percent property
 	cpu, ok := result["cpu"].(map[string]interface{})
-	if !ok {
-		t.Fatal("expected cpu to be a schema object")
-	}
-	if cpu["type"] != "object" {
-		t.Errorf("expected cpu type object, got %v", cpu["type"])
-	}
+	require.True(t, ok)
+
+	assert.Equal(t, "object", cpu["type"])
+
 	props, ok := cpu["properties"].(map[string]interface{})
-	if !ok {
-		t.Fatal("expected cpu.properties to be a map")
-	}
-	if _, ok := props["percent"]; !ok {
-		t.Error("expected cpu.properties.percent")
-	}
+	require.True(t, ok)
+
+	_, ok = props["percent"]
+	assert.True(t, ok)
 
 	// disk should be nested: disk.properties.io.properties.read_rate
 	disk, ok := result["disk"].(map[string]interface{})
-	if !ok {
-		t.Fatal("expected disk schema")
-	}
+	require.True(t, ok)
+
 	diskProps := disk["properties"].(map[string]interface{})
 	io, ok := diskProps["io"].(map[string]interface{})
-	if !ok {
-		t.Fatal("expected disk.io schema")
-	}
+	require.True(t, ok)
+
 	ioProps := io["properties"].(map[string]interface{})
-	if _, ok := ioProps["read_rate"]; !ok {
-		t.Error("expected disk.io.read_rate")
-	}
+	_, ok = ioProps["read_rate"]
+	assert.True(t, ok)
+
 }
 
 func TestBuildNestedSchemaWithArray(t *testing.T) {
@@ -74,21 +65,17 @@ func TestBuildNestedSchemaWithArray(t *testing.T) {
 	result := buildNestedSchema([]metrics.Metric{m})
 
 	gpu, ok := result["gpu"].(map[string]interface{})
-	if !ok {
-		t.Fatal("expected gpu schema")
-	}
-	if gpu["type"] != "array" {
-		t.Errorf("expected gpu type array, got %v", gpu["type"])
-	}
+	require.True(t, ok)
+
+	assert.Equal(t, "array", gpu["type"])
+
 	items, ok := gpu["items"].(map[string]interface{})
-	if !ok {
-		t.Fatal("expected gpu.items")
-	}
+	require.True(t, ok)
+
 	itemProps, ok := items["properties"].(map[string]interface{})
-	if !ok {
-		t.Fatal("expected gpu.items.properties")
-	}
-	if _, ok := itemProps["utilization"]; !ok {
-		t.Error("expected gpu.items.properties.utilization")
-	}
+	require.True(t, ok)
+
+	_, ok = itemProps["utilization"]
+	assert.True(t, ok)
+
 }
