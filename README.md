@@ -116,7 +116,13 @@ just down     # Stop container
 
 ### Running Tests
 
-Tests use [bats](https://github.com/bats-core/bats-core) and run against the live API via curl:
+**Unit tests** (Go):
+
+```bash
+go-toolchain    # Runs mod tidy, vet, tests with coverage, and build
+```
+
+**Integration tests** ([bats](https://github.com/bats-core/bats-core)) against the live API:
 
 ```bash
 just up       # Start the container
@@ -139,7 +145,8 @@ internal/
     cpu.go                   # CPU usage from /proc/stat
     ram.go                   # Memory from /proc/meminfo
     disk.go                  # Filesystem + I/O from /proc/diskstats
-    gpu.go                   # NVIDIA GPU via NVML
+    gpu.go                   # NVIDIA GPU via NVML (build tag: gpu)
+    gpu_stub.go              # No-op GPU stub (default)
     self.go                  # Go runtime memory stats
   api/
     router.go                # HTTP routing and CORS
@@ -157,7 +164,7 @@ justfile                     # Task runner commands
 ## Docker
 
 The container uses a multi-stage build:
-1. **Builder**: `golang:1.22` compiles the binary with CGO enabled
+1. **Builder**: `golang:1.22` compiles the binary with CGO and `-tags gpu`
 2. **Runtime**: `nvidia/cuda:12.6.3-base-ubuntu24.04` for NVML support
 
 ### Volumes
@@ -180,7 +187,11 @@ The container uses a multi-stage build:
 
 ## CI/CD
 
-GitHub Actions builds and tests on every push. On the `go-rewrite` branch, the image is published to GitHub Container Registry (GHCR) tagged with the commit SHA and `latest`.
+Two GitHub Actions workflows run on every push:
+- **Go CI** (`go.yml`): Unit tests via `go-toolchain` (vet, test, coverage, build)
+- **Docker CI** (`ci.yml`): Docker build + BATS integration tests
+
+On the `go-rewrite` branch, the Docker image is published to GitHub Container Registry (GHCR) tagged with the commit SHA and `latest`.
 
 ## License
 

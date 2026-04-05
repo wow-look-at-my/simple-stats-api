@@ -33,7 +33,9 @@ internal/
     history.go            # Circular buffer, lazy avg/stddev
   sources/                # Metric collectors
     manager.go            # Source interface, tick loop
-    cpu.go, ram.go, disk.go, gpu.go, self.go
+    cpu.go, ram.go, disk.go, self.go
+    gpu.go              # GPU via NVML (//go:build gpu)
+    gpu_stub.go         # No-op stub (//go:build !gpu)
   api/                    # HTTP layer
     router.go, handlers.go, schema.go
 tests/                    # BATS integration tests
@@ -47,7 +49,7 @@ tests/                    # BATS integration tests
 - **Circular buffer**: 300-sample history (5 minutes at 1-second intervals), newest first. `History()` returns all except the newest sample
 - **Lazy stats**: Average and standard deviation are computed on read, not on write
 - **Flat-to-nested conversion**: Metrics register with flat paths (e.g., `cpu/percent`) and the API converts them to nested JSON objects. Numeric path segments create arrays (used for GPU indexing)
-- **Optional GPU**: `InitGPUSources()` gracefully falls back if NVML is unavailable
+- **Optional GPU**: `gpu.go` uses `//go:build gpu` tag; the Docker build passes `-tags gpu`. Without the tag, `gpu_stub.go` provides a no-op `InitGPUSources()`
 
 ### Adding New Metric Sources
 
@@ -93,7 +95,9 @@ For constant metrics (values that don't change), use `metrics.NewConstantMetric(
 
 ## Testing
 
-Tests are BATS (Bash Automated Testing System) integration tests that run against the live container. They validate:
+Go unit tests cover the metrics, API, and sources packages. Run with `go-toolchain` (handles mod tidy, vet, test, coverage, and build).
+
+BATS integration tests run against the live container. They validate:
 - Health endpoint response
 - Stats response structure (schema link, sampling metadata, metrics)
 - CPU metric fields and value types
@@ -103,7 +107,7 @@ Reference JSON files in `tests/` document the expected response shapes.
 
 ## Docker Notes
 
-Multi-stage build: Go 1.22 builder with `CGO_ENABLED=1` (required for syscall), then NVIDIA CUDA 12.6.3 base runtime.
+Multi-stage build: Go 1.22 builder with `CGO_ENABLED=1` and `-tags gpu` (required for NVML), then NVIDIA CUDA 12.6.3 base runtime.
 
 Container mounts `/proc` and `/mnt/user` as read-only at `/host/` prefix. GPU access requires NVIDIA runtime. The `HOST_PROC` environment variable points to `/host/proc`.
 
@@ -111,6 +115,6 @@ Memory limit is 64 MiB; typical usage is ~3.5 MiB.
 
 ## CI/CD
 
-GitHub Actions (`.github/workflows/ci.yml`) runs on every push:
-1. Builds container, starts it, runs BATS tests
-2. On `go-rewrite` branch: publishes to GHCR with SHA and `latest` tags
+Two GitHub Actions workflows run on every push:
+- `.github/workflows/go.yml` — Go unit tests via `go-toolchain` (vet, test, coverage, build)
+- `.github/workflows/ci.yml` — Docker build + BATS integration tests; on `go-rewrite` branch, publishes to GHCR with SHA and `latest` tags
