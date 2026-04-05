@@ -14,6 +14,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Remove GPU override (no NVIDIA on CI)
+        run: rm -f docker-compose.override.yml
+
       - name: Build container
         run: docker compose build
 

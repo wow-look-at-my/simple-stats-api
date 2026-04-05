@@ -111,7 +111,7 @@ Multi-stage build: Go 1.22 builder with `CGO_ENABLED=1` and `-tags gpu` (require
 
 Container mounts `/proc` and `/mnt/user` as read-only at `/host/` prefix. The `HOST_PROC` environment variable points to `/host/proc`.
 
-GPU access requires a local `docker-compose.override.yml` (gitignored) that adds the NVIDIA device reservation. Without it, the container runs fine but without GPU metrics.
+GPU access uses `docker-compose.override.yml` which adds the NVIDIA device reservation. CI removes this file before starting the container since GitHub Actions runners don't have NVIDIA drivers.
 
 Memory limit is 64 MiB; typical usage is ~3.5 MiB.
 

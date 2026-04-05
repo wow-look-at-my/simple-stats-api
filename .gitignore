@@ -2,4 +2,3 @@ node_modules/
 dist/
 *.local.json
 /build/
-docker-compose.override.yml

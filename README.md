@@ -180,7 +180,7 @@ The container uses a multi-stage build:
 
 ### GPU Support
 
-To enable NVIDIA GPU metrics, create a `docker-compose.override.yml` (gitignored):
+NVIDIA GPU metrics are enabled by default via `docker-compose.override.yml`, which adds the GPU device reservation. The override file contents:
 
 ```yaml
 services:
@@ -194,7 +194,7 @@ services:
               capabilities: [gpu]
 ```
 
-Without this, the container runs normally but GPU metrics are not collected.
+CI removes this file before starting the container since GitHub Actions runners don't have NVIDIA drivers. Without it, the container runs normally but GPU metrics are not collected.
 
 ### Environment Variables
 
