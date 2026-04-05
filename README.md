@@ -178,6 +178,24 @@ The container uses a multi-stage build:
 
 - Memory: 64 MiB limit (typical usage ~3.5 MiB)
 
+### GPU Support
+
+To enable NVIDIA GPU metrics, create a `docker-compose.override.yml` (gitignored):
+
+```yaml
+services:
+  stats-api:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+```
+
+Without this, the container runs normally but GPU metrics are not collected.
+
 ### Environment Variables
 
 | Variable | Default | Description |

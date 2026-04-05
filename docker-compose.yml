@@ -29,8 +29,3 @@ services:
       resources:
         limits:
           memory: 64M
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]

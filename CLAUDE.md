@@ -109,7 +109,9 @@ Reference JSON files in `tests/` document the expected response shapes.
 
 Multi-stage build: Go 1.22 builder with `CGO_ENABLED=1` and `-tags gpu` (required for NVML), then NVIDIA CUDA 12.6.3 base runtime.
 
-Container mounts `/proc` and `/mnt/user` as read-only at `/host/` prefix. GPU access requires NVIDIA runtime. The `HOST_PROC` environment variable points to `/host/proc`.
+Container mounts `/proc` and `/mnt/user` as read-only at `/host/` prefix. The `HOST_PROC` environment variable points to `/host/proc`.
+
+GPU access requires a local `docker-compose.override.yml` (gitignored) that adds the NVIDIA device reservation. Without it, the container runs fine but without GPU metrics.
 
 Memory limit is 64 MiB; typical usage is ~3.5 MiB.
 
