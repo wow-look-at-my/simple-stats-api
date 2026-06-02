@@ -6,15 +6,11 @@ on:
 permissions:
   id-token: write
   contents: read
+  actions: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # autorelease publishes build artifacts to buildhost; this project ships a
-      # Docker image to GHCR (see ci.yml) and does not publish binaries, so it is
-      # disabled here. (Enabling it would require `actions: read` permission.)
       - uses: wow-look-at-my/go-toolchain@v1
-        with:
-          autorelease: 'false'
