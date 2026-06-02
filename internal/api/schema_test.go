@@ -6,76 +6,66 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"stats-api/internal/metrics"
 	"github.com/wow-look-at-my/testify/assert"
 	"github.com/wow-look-at-my/testify/require"
+	"stats-api/internal/metrics"
 )
 
 func TestSchemaHandler(t *testing.T) {
+	a, reg := testAPI()
+	reg.NewConstant("cpu/percent", 50, metrics.ValueTypePercent, nil)
+
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/stats.schema.json", nil)
 	w := httptest.NewRecorder()
-
-	SchemaHandler(w, req)
+	a.Schema(w, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
-
 	var schema map[string]interface{}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &schema))
-
 	assert.Equal(t, "http://json-schema.org/draft-07/schema#", schema["$schema"])
-
 	assert.Equal(t, "object", schema["type"])
-
 }
 
-func TestBuildNestedSchema(t *testing.T) {
-	m1 := metrics.NewConstantMetric("cpu/percent", 50, metrics.ValueTypePercent, nil)
-	m2 := metrics.NewConstantMetric("disk/io/read_rate", 0, metrics.ValueTypeBytes, nil)
+func TestRenderSchemaNested(t *testing.T) {
+	reg := metrics.NewRegistry(metrics.DefaultConfig())
+	reg.NewConstant("cpu/percent", 50, metrics.ValueTypePercent, nil)
+	reg.NewConstant("disk/io/read_rate", 0, metrics.ValueTypeBytesPerSec, nil)
 
-	result := buildNestedSchema([]metrics.Metric{m1, m2})
+	result := buildTree(reg.AllMetrics()).renderSchema()
+	props := result["properties"].(map[string]interface{})
 
-	// cpu should be an object schema with percent property
-	cpu, ok := result["cpu"].(map[string]interface{})
-	require.True(t, ok)
-
+	cpu := props["cpu"].(map[string]interface{})
 	assert.Equal(t, "object", cpu["type"])
-
-	props, ok := cpu["properties"].(map[string]interface{})
-	require.True(t, ok)
-
-	_, ok = props["percent"]
+	cpuProps := cpu["properties"].(map[string]interface{})
+	_, ok := cpuProps["percent"]
 	assert.True(t, ok)
 
-	// disk should be nested: disk.properties.io.properties.read_rate
-	disk, ok := result["disk"].(map[string]interface{})
-	require.True(t, ok)
-
-	diskProps := disk["properties"].(map[string]interface{})
-	io, ok := diskProps["io"].(map[string]interface{})
-	require.True(t, ok)
-
+	// disk.properties.io.properties.read_rate
+	disk := props["disk"].(map[string]interface{})
+	io := disk["properties"].(map[string]interface{})["io"].(map[string]interface{})
 	ioProps := io["properties"].(map[string]interface{})
 	_, ok = ioProps["read_rate"]
 	assert.True(t, ok)
-
 }
 
-func TestBuildNestedSchemaWithArray(t *testing.T) {
-	m := metrics.NewConstantMetric("gpu/0/utilization", 75, metrics.ValueTypePercent, nil)
-	result := buildNestedSchema([]metrics.Metric{m})
+func TestRenderSchemaArray(t *testing.T) {
+	reg := metrics.NewRegistry(metrics.DefaultConfig())
+	reg.NewConstant("gpu/0/utilization", 75, metrics.ValueTypePercent, nil)
 
-	gpu, ok := result["gpu"].(map[string]interface{})
-	require.True(t, ok)
-
+	result := buildTree(reg.AllMetrics()).renderSchema()
+	gpu := result["properties"].(map[string]interface{})["gpu"].(map[string]interface{})
 	assert.Equal(t, "array", gpu["type"])
 
-	items, ok := gpu["items"].(map[string]interface{})
-	require.True(t, ok)
-
-	itemProps, ok := items["properties"].(map[string]interface{})
-	require.True(t, ok)
-
-	_, ok = itemProps["utilization"]
+	items := gpu["items"].(map[string]interface{})
+	itemProps := items["properties"].(map[string]interface{})
+	_, ok := itemProps["utilization"]
 	assert.True(t, ok)
+}
 
+func TestMetricSchemaIncludesUnit(t *testing.T) {
+	props := metricJSONSchema["properties"].(map[string]interface{})
+	_, hasUnit := props["unit"]
+	_, hasDesc := props["description"]
+	assert.True(t, hasUnit)
+	assert.True(t, hasDesc)
 }

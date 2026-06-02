@@ -3,23 +3,20 @@ package sources
 import (
 	"context"
 	"testing"
+
 	"github.com/wow-look-at-my/testify/assert"
 	"github.com/wow-look-at-my/testify/require"
 )
 
 func TestSelfSourceUpdate(t *testing.T) {
-	s := NewSelfSource()
+	s := NewSelfSource(testRegistry())
 	require.NoError(t, s.Update(context.Background()))
 
-	// HeapAlloc and Alloc should be non-zero after update
-	assert.NotEqual(t, float64(0), s.heapAlloc.Value())
-
-	assert.NotEqual(t, float64(0), s.alloc.Value())
-
+	assert.Greater(t, s.heapAlloc.Value(), float64(0))
+	assert.Greater(t, s.sys.Value(), float64(0))
+	assert.Greater(t, s.goroutines.Value(), float64(0))
 }
 
 func TestSelfSourceClose(t *testing.T) {
-	s := NewSelfSource()
-	assert.NoError(t, s.Close())
-
+	assert.NoError(t, NewSelfSource(testRegistry()).Close())
 }

@@ -2,13 +2,17 @@
 
 package sources
 
-import "context"
+import (
+	"context"
+
+	"stats-api/internal/metrics"
+)
 
 // DiskSource is a no-op stub on non-Linux platforms.
 type DiskSource struct{}
 
 // NewDiskSource returns a no-op disk source on non-Linux platforms.
-func NewDiskSource(procPath, mountPath string) *DiskSource {
+func NewDiskSource(reg *metrics.Registry, procPath, mountPath string) *DiskSource {
 	return &DiskSource{}
 }
 

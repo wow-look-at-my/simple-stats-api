@@ -2,13 +2,22 @@ package api
 
 import (
 	"net/http"
+
+	"stats-api/internal/metrics"
 )
 
-// NewRouter creates the HTTP router with all routes
-func NewRouter() http.Handler {
+// API holds the dependencies shared by the HTTP handlers.
+type API struct {
+	reg *metrics.Registry
+}
+
+// NewRouter builds the HTTP handler for the given registry.
+func NewRouter(reg *metrics.Registry) http.Handler {
+	a := &API{reg: reg}
+
 	mux := http.NewServeMux()
 
-	// Redirects
+	// Redirect chain: / -> /api -> /api/v1 -> /api/v1/stats.json
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
@@ -23,12 +32,10 @@ func NewRouter() http.Handler {
 		http.Redirect(w, r, "/api/v1/stats.json", http.StatusMovedPermanently)
 	})
 
-	// API endpoints
-	mux.HandleFunc("/api/v1/health.json", HealthHandler)
-	mux.HandleFunc("/api/v1/stats.json", StatsHandler)
-	mux.HandleFunc("/api/v1/stats.schema.json", SchemaHandler)
+	mux.HandleFunc("/api/v1/health.json", a.Health)
+	mux.HandleFunc("/api/v1/stats.json", a.Stats)
+	mux.HandleFunc("/api/v1/stats.schema.json", a.Schema)
 
-	// Wrap with CORS middleware
 	return corsMiddleware(mux)
 }
 
@@ -42,7 +49,6 @@ func corsMiddleware(next http.Handler) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-
 		next.ServeHTTP(w, r)
 	})
 }

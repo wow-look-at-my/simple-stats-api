@@ -10,69 +10,76 @@ import (
 	"stats-api/internal/metrics"
 )
 
-// RAMSource collects memory usage metrics
+// RAMSource collects memory and swap usage from /proc/meminfo.
 type RAMSource struct {
-	procPath    string
-	percent     *metrics.VariableMetric
-	used        *metrics.VariableMetric
-	totalMetric *metrics.ConstantMetric
+	procPath string
+	percent  *metrics.VariableMetric
+	used     *metrics.VariableMetric
+	swapUsed *metrics.VariableMetric
 }
 
-// NewRAMSource creates a new RAM source
-func NewRAMSource(procPath string) *RAMSource {
+// NewRAMSource registers memory metrics. Totals are read once up front so the
+// metric set is stable from startup.
+func NewRAMSource(reg *metrics.Registry, procPath string) *RAMSource {
 	s := &RAMSource{procPath: procPath}
-	s.percent = metrics.NewVariableMetric("ram/percent", metrics.ValueTypePercent, &metrics.Range{0, 100})
-	s.used = metrics.NewVariableMetric("ram/used", metrics.ValueTypeBytes, nil)
+	s.percent = reg.NewVariable("ram/percent", metrics.ValueTypePercent, &metrics.Range{0, 100}).
+		WithDescription("Memory usage percentage")
+	s.used = reg.NewVariable("ram/used", metrics.ValueTypeBytes, nil).
+		WithDescription("Used memory (MemTotal - MemAvailable)")
+	s.swapUsed = reg.NewVariable("ram/swap_used", metrics.ValueTypeBytes, nil).
+		WithDescription("Used swap (SwapTotal - SwapFree)")
 
-	metrics.Global().RegisterVariable(s.percent)
-	metrics.Global().RegisterVariable(s.used)
+	info, _ := readMemInfo(procPath)
+	reg.NewConstant("ram/total", float64(info["MemTotal"]), metrics.ValueTypeBytes, nil).
+		WithDescription("Total physical memory")
+	reg.NewConstant("ram/swap_total", float64(info["SwapTotal"]), metrics.ValueTypeBytes, nil).
+		WithDescription("Total swap space")
 
 	return s
 }
 
 func (s *RAMSource) Update(ctx context.Context) error {
-	f, err := os.Open(s.procPath + "/meminfo")
+	info, err := readMemInfo(s.procPath)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 
-	var memTotal, memAvailable uint64
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "MemTotal:") {
-			memTotal = parseMemValue(line)
-		} else if strings.HasPrefix(line, "MemAvailable:") {
-			memAvailable = parseMemValue(line)
-		}
-	}
-
+	memTotal := info["MemTotal"]
 	if memTotal == 0 {
 		return nil
 	}
-
-	used := memTotal - memAvailable
-
-	// Register constant on first successful read
-	if s.totalMetric == nil {
-		s.totalMetric = metrics.NewConstantMetric("ram/total", float64(memTotal), metrics.ValueTypeBytes, nil)
-		metrics.Global().RegisterConstant(s.totalMetric)
-	}
-
+	used := memTotal - info["MemAvailable"]
 	s.percent.UpdateValue(float64(used) / float64(memTotal) * 100)
 	s.used.UpdateValue(float64(used))
-
-	return scanner.Err()
-}
-
-func parseMemValue(line string) uint64 {
-	fields := strings.Fields(line)
-	if len(fields) < 2 {
-		return 0
-	}
-	val, _ := strconv.ParseUint(fields[1], 10, 64)
-	return val * 1024 // Convert from kB to bytes
+	s.swapUsed.UpdateValue(float64(info["SwapTotal"] - info["SwapFree"]))
+	return nil
 }
 
 func (s *RAMSource) Close() error { return nil }
+
+// readMemInfo parses the relevant /proc/meminfo fields into bytes.
+func readMemInfo(procPath string) (map[string]uint64, error) {
+	f, err := os.Open(procPath + "/meminfo")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	want := map[string]bool{"MemTotal": true, "MemAvailable": true, "SwapTotal": true, "SwapFree": true}
+	out := make(map[string]uint64, len(want))
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 2 {
+			continue
+		}
+		key := strings.TrimSuffix(fields[0], ":")
+		if !want[key] {
+			continue
+		}
+		// values are in kB
+		v, _ := strconv.ParseUint(fields[1], 10, 64)
+		out[key] = v * 1024
+	}
+	return out, scanner.Err()
+}

@@ -7,32 +7,31 @@ import (
 	"stats-api/internal/metrics"
 )
 
-// SelfSource collects process memory metrics
+// SelfSource reports this process's own runtime stats.
 type SelfSource struct {
-	heapAlloc *metrics.VariableMetric
-	alloc     *metrics.VariableMetric
+	heapAlloc  *metrics.VariableMetric
+	sys        *metrics.VariableMetric
+	goroutines *metrics.VariableMetric
 }
 
-// NewSelfSource creates a new self metrics source
-func NewSelfSource() *SelfSource {
-	s := &SelfSource{}
-	s.heapAlloc = metrics.NewVariableMetric("self/heap_alloc", metrics.ValueTypeBytes, nil)
-	s.alloc = metrics.NewVariableMetric("self/alloc", metrics.ValueTypeBytes, nil)
-
-	reg := metrics.Global()
-	reg.RegisterVariable(s.heapAlloc)
-	reg.RegisterVariable(s.alloc)
-
-	return s
+// NewSelfSource registers the process self-metrics.
+func NewSelfSource(reg *metrics.Registry) *SelfSource {
+	return &SelfSource{
+		heapAlloc: reg.NewVariable("self/heap_alloc", metrics.ValueTypeBytes, nil).
+			WithDescription("Live heap memory in use"),
+		sys: reg.NewVariable("self/sys", metrics.ValueTypeBytes, nil).
+			WithDescription("Total memory obtained from the OS"),
+		goroutines: reg.NewVariable("self/goroutines", metrics.ValueTypeCount, nil).
+			WithDescription("Number of running goroutines"),
+	}
 }
 
 func (s *SelfSource) Update(ctx context.Context) error {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
-
 	s.heapAlloc.UpdateValue(float64(m.HeapAlloc))
-	s.alloc.UpdateValue(float64(m.Alloc))
-
+	s.sys.UpdateValue(float64(m.Sys))
+	s.goroutines.UpdateValue(float64(runtime.NumGoroutine()))
 	return nil
 }
 
