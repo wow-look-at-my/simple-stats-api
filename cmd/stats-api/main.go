@@ -22,9 +22,12 @@ func main() {
 	port := envOr("PORT", defaultPort)
 	procPath := envOr("HOST_PROC", "/proc")
 
-	mountPath := "/host/mnt/user"
-	if _, err := os.Stat(mountPath); os.IsNotExist(err) {
-		mountPath = "/mnt/user"
+	mountPath := os.Getenv("DISK_PATH")
+	if mountPath == "" {
+		mountPath = "/host/mnt/user"
+		if _, err := os.Stat(mountPath); os.IsNotExist(err) {
+			mountPath = "/mnt/user"
+		}
 	}
 
 	cfg := metrics.Config{

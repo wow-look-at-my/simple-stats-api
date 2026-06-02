@@ -28,10 +28,26 @@ BASE_URL="http://localhost:3847"
   result=$(curl -s "$BASE_URL/api/v1/stats.json")
   cpu=$(echo "$result" | jq '.metrics.cpu.percent')
   [[ $(echo "$cpu" | jq -r '.valueType') == "percent" ]]
+  [[ $(echo "$cpu" | jq -r '.unit') == "%" ]]
   [[ $(echo "$cpu" | jq -r '.rangePossible[0]') == "0" ]]
   [[ $(echo "$cpu" | jq -r '.rangePossible[1]') -ge 100 ]]
   [[ $(echo "$cpu" | jq '.value') != "null" ]]
   [[ $(echo "$cpu" | jq '.history | type') == '"array"' ]]
+}
+
+@test "cpu exposes a per-core array" {
+  result=$(curl -s "$BASE_URL/api/v1/stats.json")
+  [[ $(echo "$result" | jq '.metrics.cpu.cores | type') == '"array"' ]]
+  [[ $(echo "$result" | jq '.metrics.cpu.cores | length') -ge 1 ]]
+  [[ $(echo "$result" | jq -r '.metrics.cpu.cores[0].percent.valueType') == "percent" ]]
+}
+
+@test "network and system metrics are present" {
+  result=$(curl -s "$BASE_URL/api/v1/stats.json")
+  [[ $(echo "$result" | jq -r '.metrics.network.rx_rate.valueType') == "bytes_per_sec" ]]
+  [[ $(echo "$result" | jq -r '.metrics.network.rx_rate.unit') == "B/s" ]]
+  [[ $(echo "$result" | jq -r '.metrics.system.uptime.valueType') == "seconds" ]]
+  [[ $(echo "$result" | jq '.metrics.system.load["1m"].value') != "null" ]]
 }
 
 @test "root redirects to /api" {

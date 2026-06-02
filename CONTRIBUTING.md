@@ -25,12 +25,16 @@ just test
 
 ## Adding a New Metric Source
 
-1. Create a new file in `internal/sources/` (e.g., `network.go`)
+1. Create a new file in `internal/sources/` (e.g., `temperature.go`)
 2. Implement the `Source` interface:
-   - `Update(ctx context.Context) error` - called every second
+   - `Update(ctx context.Context) error` - called every tick
    - `Close() error` - cleanup on shutdown
-3. Register metrics in the constructor using the global registry
-4. Register the source in `cmd/stats-api/main.go`
+3. The constructor takes a `*metrics.Registry` and creates+registers its metrics
+   with `reg.NewVariable(...)` / `reg.NewConstant(...)` (optionally `.WithDescription(...)`)
+4. Register the source in `cmd/stats-api/main.go`: `manager.Register(sources.NewMySource(reg))`
+
+There is no global registry: the registry is constructed in `main` and injected,
+so sources and tests stay isolated.
 
 ### Metric naming conventions
 
@@ -51,8 +55,12 @@ just test
 |---|---|
 | `ValueTypePercent` | Percentage values (0-100 or 0-N*100 for multi-core) |
 | `ValueTypeBytes` | Memory, disk, I/O sizes |
-| `ValueTypeTime` | Durations |
-| `ValueTypeCount` | Counts, temperatures, other numeric values |
+| `ValueTypeBytesPerSec` | Throughput / rates (compute from measured elapsed time) |
+| `ValueTypeSeconds` | Durations, uptime |
+| `ValueTypeCelsius` | Temperatures |
+| `ValueTypeCount` | Counts, load average, other unitless numbers |
+
+The `unit` string in the response is derived automatically from the value type.
 
 ## Testing
 
