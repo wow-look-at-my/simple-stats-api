@@ -3,136 +3,77 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"stats-api/internal/metrics"
 )
 
-// StatsResponse is the top-level response for /api/v1/stats.json
+// StatsResponse is the top-level response for /api/v1/stats.json.
 type StatsResponse struct {
 	Schema   string                 `json:"$schema"`
 	Sampling SamplingInfo           `json:"sampling"`
 	Metrics  map[string]interface{} `json:"metrics"`
 }
 
-// SamplingInfo contains metadata about sampling
+// SamplingInfo contains metadata about sampling.
 type SamplingInfo struct {
-	IntervalSeconds int     `json:"intervalSeconds"`
+	IntervalSeconds float64 `json:"intervalSeconds"`
 	LastSampleTime  *string `json:"lastSampleTime"`
 	MaxHistorySize  int     `json:"maxHistorySize"`
 }
 
-// HealthHandler returns health status
-func HealthHandler(w http.ResponseWriter, r *http.Request) {
+// Health returns a static health status.
+func (a *API) Health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"status": "ok"})
 }
 
-// StatsHandler returns all metrics
-func StatsHandler(w http.ResponseWriter, r *http.Request) {
+// Stats returns all metrics with sampling metadata.
+func (a *API) Stats(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "max-age=1")
-
-	host := r.Host
-	if host == "" {
-		host = "localhost"
-	}
-
-	reg := metrics.Global()
+	cfg := a.reg.Config()
 
 	var lastSampleTime *string
-	if t := reg.LastSampleTime(); t != nil {
+	if t := a.reg.LastSampleTime(); t != nil {
 		s := t.Format(time.RFC3339Nano)
 		lastSampleTime = &s
 	}
 
 	resp := StatsResponse{
-		Schema: "http://" + host + "/api/v1/stats.schema.json",
+		Schema: schemaURL(r),
 		Sampling: SamplingInfo{
-			IntervalSeconds: metrics.IntervalSeconds,
+			IntervalSeconds: cfg.Interval.Seconds(),
 			LastSampleTime:  lastSampleTime,
-			MaxHistorySize:  metrics.MaxHistorySize,
+			MaxHistorySize:  cfg.HistorySize,
 		},
-		Metrics: buildNestedMetrics(reg.AllMetrics()),
+		Metrics: buildNestedMetrics(a.reg.AllMetrics()),
 	}
-
 	writeJSON(w, resp)
 }
 
-// buildNestedMetrics converts flat paths like "cpu/percent" to nested objects
-func buildNestedMetrics(allMetrics []metrics.Metric) map[string]interface{} {
-	result := make(map[string]interface{})
-
-	for _, m := range allMetrics {
-		parts := strings.Split(m.Path(), "/")
-		setNestedValue(result, parts, m.ToJSON())
-	}
-
-	return result
+// buildNestedMetrics converts flat paths like "cpu/percent" into nested objects.
+func buildNestedMetrics(all []metrics.Metric) map[string]interface{} {
+	return buildTree(all).renderData().(map[string]interface{})
 }
 
-// setNestedValue sets a value at a nested path, creating arrays or objects as needed
-func setNestedValue(root map[string]interface{}, parts []string, value interface{}) {
-	if len(parts) == 0 {
-		return
+// schemaURL builds an absolute URL to the schema endpoint, honoring a
+// forwarding proxy's scheme so the link is correct behind TLS.
+func schemaURL(r *http.Request) string {
+	scheme := "http"
+	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
+		scheme = proto
+	} else if r.TLS != nil {
+		scheme = "https"
 	}
-
-	if len(parts) == 1 {
-		root[parts[0]] = value
-		return
+	host := r.Host
+	if host == "" {
+		host = "localhost"
 	}
-
-	key := parts[0]
-	nextKey := parts[1]
-	isNextIndex := isNumeric(nextKey)
-
-	if isNextIndex {
-		// Next segment is an array index
-		arr, ok := root[key].([]interface{})
-		if !ok {
-			arr = make([]interface{}, 0)
-		}
-
-		idx := parseInt(nextKey)
-		// Ensure array is large enough
-		for len(arr) <= idx {
-			arr = append(arr, make(map[string]interface{}))
-		}
-		root[key] = arr
-
-		// Recurse into the array element
-		if obj, ok := arr[idx].(map[string]interface{}); ok {
-			setNestedValue(obj, parts[2:], value)
-		}
-	} else {
-		// Next segment is an object key
-		obj, ok := root[key].(map[string]interface{})
-		if !ok {
-			obj = make(map[string]interface{})
-			root[key] = obj
-		}
-		setNestedValue(obj, parts[1:], value)
-	}
+	return scheme + "://" + host + "/api/v1/stats.schema.json"
 }
 
 func writeJSON(w http.ResponseWriter, v interface{}) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(v)
-}
-
-func isNumeric(s string) bool {
-	if len(s) == 0 {
-		return false
-	}
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func parseInt(s string) int {
-	n, _ := strconv.Atoi(s)
-	return n
+	// A write failure here means the client went away; the status/headers are
+	// already committed, so there's nothing actionable to do.
+	_ = json.NewEncoder(w).Encode(v)
 }

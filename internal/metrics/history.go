@@ -2,128 +2,104 @@ package metrics
 
 import "math"
 
-// HistorySize is the maximum number of samples to keep
-const HistorySize = 300
+// DefaultHistorySize is the number of samples retained when no size is given
+// (300 = 5 minutes at a 1-second interval).
+const DefaultHistorySize = 300
 
-// ValueHistory is a circular buffer with lazy stat calculation
+// ValueHistory is a fixed-capacity ring buffer of recent samples. It is not
+// safe for concurrent use; callers (VariableMetric) provide the locking.
+//
+// Statistics (avg, stddev, min, max) are computed on demand from the buffer
+// rather than cached. Each metric holds at most a few hundred samples, so a
+// linear scan on read is trivial, and computing on read keeps reads pure --
+// no read-path mutation, hence no data race between concurrent readers.
 type ValueHistory struct {
-	buffer []float64
-	count  int // Current number of samples (up to HistorySize)
-
-	observedMin float64
-	observedMax float64
-	minSet      bool
-	maxSet      bool
-
-	// Lazy-computed stats
-	cachedAvg    *float64
-	cachedStddev *float64
+	buf  []float64
+	size int
+	head int // index of the next write
+	n    int // number of valid samples (<= size)
 }
 
-// NewValueHistory creates a new ValueHistory
-func NewValueHistory() *ValueHistory {
-	return &ValueHistory{
-		buffer: make([]float64, 0, HistorySize),
+// NewValueHistory creates a ring buffer holding up to size samples. A size <= 0
+// falls back to DefaultHistorySize.
+func NewValueHistory(size int) *ValueHistory {
+	if size <= 0 {
+		size = DefaultHistorySize
 	}
+	return &ValueHistory{buf: make([]float64, size), size: size}
 }
 
-// Sample adds a value to the history
+// Sample appends a value, overwriting the oldest once full. O(1).
 func (h *ValueHistory) Sample(v float64) {
-	// Add to buffer (newest at front)
-	if len(h.buffer) < HistorySize {
-		// Grow the buffer
-		h.buffer = append([]float64{v}, h.buffer...)
-	} else {
-		// Shift everything and insert at front
-		copy(h.buffer[1:], h.buffer[:len(h.buffer)-1])
-		h.buffer[0] = v
+	h.buf[h.head] = v
+	h.head = (h.head + 1) % h.size
+	if h.n < h.size {
+		h.n++
 	}
-	h.count = len(h.buffer)
-
-	// Update observed min/max
-	if !h.minSet || v < h.observedMin {
-		h.observedMin = v
-		h.minSet = true
-	}
-	if !h.maxSet || v > h.observedMax {
-		h.observedMax = v
-		h.maxSet = true
-	}
-
-	// Invalidate cache
-	h.cachedAvg = nil
-	h.cachedStddev = nil
 }
 
-// History returns samples excluding the newest (matches TypeScript's slice(1))
+// idxFromNewest returns the buffer index of the k-th newest sample (k=0 is the
+// most recent). Caller must ensure k < h.n.
+func (h *ValueHistory) idxFromNewest(k int) int {
+	return ((h.head-1-k)%h.size + h.size) % h.size
+}
+
+// History returns retained samples newest-first, excluding the current value
+// (which callers expose separately as `value`). The full series newest-first
+// is therefore [value, History()...].
 func (h *ValueHistory) History() []float64 {
-	if h.count <= 1 {
+	if h.n <= 1 {
 		return []float64{}
 	}
-	// Return all except index 0 (newest)
-	result := make([]float64, h.count-1)
-	copy(result, h.buffer[1:h.count])
-	return result
+	out := make([]float64, 0, h.n-1)
+	for k := 1; k < h.n; k++ {
+		out = append(out, h.buf[h.idxFromNewest(k)])
+	}
+	return out
 }
 
-func (h *ValueHistory) recalculate() {
-	if h.count == 0 {
-		return
+// RecentSum returns the sum of up to the k most recent samples (including the
+// current value). Used to derive windowed aggregates without a second buffer.
+func (h *ValueHistory) RecentSum(k int) float64 {
+	if k > h.n {
+		k = h.n
 	}
-
-	// Calculate average
 	var sum float64
-	for i := 0; i < h.count; i++ {
-		sum += h.buffer[i]
+	for j := 0; j < k; j++ {
+		sum += h.buf[h.idxFromNewest(j)]
 	}
-	avg := sum / float64(h.count)
+	return sum
+}
 
-	// Calculate population stddev
+// Stats computes avg, population stddev, and the observed [min,max] over the
+// full retained window (including the current value). ok is false when empty.
+func (h *ValueHistory) Stats() (avg, stddev, min, max float64, ok bool) {
+	if h.n == 0 {
+		return 0, 0, 0, 0, false
+	}
+	min = math.Inf(1)
+	max = math.Inf(-1)
+	var sum float64
+	for k := 0; k < h.n; k++ {
+		v := h.buf[h.idxFromNewest(k)]
+		sum += v
+		if v < min {
+			min = v
+		}
+		if v > max {
+			max = v
+		}
+	}
+	avg = sum / float64(h.n)
+
 	var sumSq float64
-	for i := 0; i < h.count; i++ {
-		diff := h.buffer[i] - avg
-		sumSq += diff * diff
+	for k := 0; k < h.n; k++ {
+		d := h.buf[h.idxFromNewest(k)] - avg
+		sumSq += d * d
 	}
-	stddev := math.Sqrt(sumSq / float64(h.count))
-
-	h.cachedAvg = &avg
-	h.cachedStddev = &stddev
+	stddev = math.Sqrt(sumSq / float64(h.n))
+	return avg, stddev, min, max, true
 }
 
-// Avg returns the average of all values in history
-func (h *ValueHistory) Avg() *float64 {
-	if h.count == 0 {
-		return nil
-	}
-	if h.cachedAvg == nil {
-		h.recalculate()
-	}
-	return h.cachedAvg
-}
-
-// Stddev returns the population standard deviation
-func (h *ValueHistory) Stddev() *float64 {
-	if h.count == 0 {
-		return nil
-	}
-	if h.cachedStddev == nil {
-		h.recalculate()
-	}
-	return h.cachedStddev
-}
-
-// ObservedMin returns the minimum value ever observed
-func (h *ValueHistory) ObservedMin() *float64 {
-	if !h.minSet {
-		return nil
-	}
-	return &h.observedMin
-}
-
-// ObservedMax returns the maximum value ever observed
-func (h *ValueHistory) ObservedMax() *float64 {
-	if !h.maxSet {
-		return nil
-	}
-	return &h.observedMax
-}
+// Len returns the number of retained samples.
+func (h *ValueHistory) Len() int { return h.n }

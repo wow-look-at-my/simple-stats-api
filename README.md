@@ -1,6 +1,6 @@
 # simple-stats-api
 
-A lightweight Go-based system metrics API that collects hardware stats from Linux systems and exposes them as JSON. Monitors CPU, RAM, disk, GPU (NVIDIA), and its own memory usage, with built-in history tracking, averages, standard deviation, and range metadata.
+A lightweight Go-based system metrics API that collects hardware stats from Linux systems and exposes them as JSON. Monitors CPU (aggregate + per-core), RAM + swap, disk usage + I/O, network throughput, system load + uptime, NVIDIA GPUs, and its own runtime, with built-in history tracking, averages, standard deviation, and range metadata.
 
 Runs in Docker with a ~3.5 MiB memory footprint.
 
@@ -41,18 +41,24 @@ The API is available at `http://localhost:3847`.
       "percent": {
         "value": 12.5,
         "valueType": "percent",
+        "unit": "%",
+        "description": "Aggregate CPU usage across all cores",
         "rangePossible": [0, 800],
         "rangeObserved": [2.1, 45.3],
         "percent": 1.5625,
-        "history": [12.5, 11.8, 13.2],
+        "history": [11.8, 13.2],
         "avg": 12.5,
         "stddev": 0.7
-      }
+      },
+      "cores": [{ "percent": { } }]
     },
-    "ram": { "percent": { }, "used": { }, "total": { } },
-    "disk": { "percent": { }, "used": { }, "total": { }, "io": { } },
+    "ram": { "percent": { }, "used": { }, "total": { }, "swap_used": { }, "swap_total": { } },
+    "disk": { "percent": { }, "used": { }, "total": { },
+              "io": { "read_rate": { }, "write_rate": { }, "read_1m": { }, "write_1m": { } } },
+    "network": { "rx_rate": { }, "tx_rate": { } },
+    "system": { "load": { "1m": { }, "5m": { }, "15m": { } }, "uptime": { } },
     "gpu": [{ "utilization": { }, "vram": { }, "temperature": { }, "fan_speed": { } }],
-    "self": { "heap_alloc": { }, "alloc": { } }
+    "self": { "heap_alloc": { }, "sys": { }, "goroutines": { } }
   }
 }
 ```
@@ -62,13 +68,17 @@ Each metric object contains:
 | Field | Description |
 |---|---|
 | `value` | Current value |
-| `valueType` | One of `percent`, `bytes`, `time`, `count` |
-| `rangePossible` | `[min, max]` bounds (if applicable) |
-| `rangeObserved` | `[min, max]` seen in history |
+| `valueType` | One of `percent`, `bytes`, `bytes_per_sec`, `seconds`, `celsius`, `count` |
+| `unit` | Short unit string derived from `valueType` (e.g. `%`, `B`, `B/s`, `s`) |
+| `description` | Human-readable description (omitted when empty) |
+| `rangePossible` | `[min, max]` bounds (`null` if unbounded) |
+| `rangeObserved` | `[min, max]` over the retained history window |
 | `percent` | Value as percentage of `rangePossible` (if set) |
-| `history` | Array of up to 300 samples (1-second intervals, newest first) |
-| `avg` | Mean of history |
-| `stddev` | Population standard deviation of history |
+| `history` | Past samples, newest first, **excluding** the current `value` (up to `maxHistorySize - 1`) |
+| `avg` | Mean over the retained window (including the current value) |
+| `stddev` | Population standard deviation over the retained window |
+
+The full newest-first series is `[value, ...history]`.
 
 ### CORS
 
@@ -82,25 +92,34 @@ All origins, methods, and headers are allowed.
 
 | Path | Type | Description |
 |---|---|---|
-| `cpu/percent` | percent | Aggregate CPU usage across all cores |
+| `cpu/percent` | percent | Aggregate CPU usage across all cores (0..cores*100) |
+| `cpu/cores/{n}/percent` | percent | Per-core CPU usage (0..100) |
 | `ram/percent` | percent | Memory usage percentage |
 | `ram/used` | bytes | Used memory (MemTotal - MemAvailable) |
 | `ram/total` | bytes | Total memory (constant) |
+| `ram/swap_used` | bytes | Used swap (SwapTotal - SwapFree) |
+| `ram/swap_total` | bytes | Total swap (constant) |
 | `disk/percent` | percent | Filesystem usage percentage |
 | `disk/used` | bytes | Used disk space |
 | `disk/total` | bytes | Total disk space (constant) |
-| `disk/io/read_rate` | bytes | Disk read bytes/sec |
-| `disk/io/write_rate` | bytes | Disk write bytes/sec |
-| `disk/io/read_1m` | bytes | Disk reads over last 60 seconds |
-| `disk/io/write_1m` | bytes | Disk writes over last 60 seconds |
+| `disk/io/read_rate` | bytes_per_sec | Disk read throughput |
+| `disk/io/write_rate` | bytes_per_sec | Disk write throughput |
+| `disk/io/read_1m` | bytes | Bytes read over the last 60 seconds |
+| `disk/io/write_1m` | bytes | Bytes written over the last 60 seconds |
+| `network/rx_rate` | bytes_per_sec | Network receive throughput |
+| `network/tx_rate` | bytes_per_sec | Network transmit throughput |
+| `system/load/{1m,5m,15m}` | count | Load average |
+| `system/uptime` | seconds | Time since boot |
 | `gpu/{n}/utilization` | percent | GPU core utilization |
 | `gpu/{n}/vram` | bytes | GPU VRAM usage |
-| `gpu/{n}/temperature` | count | GPU temperature |
+| `gpu/{n}/temperature` | celsius | GPU temperature |
 | `gpu/{n}/fan_speed` | percent | GPU fan speed |
-| `self/heap_alloc` | bytes | Go heap allocation |
-| `self/alloc` | bytes | Go total allocation |
+| `self/heap_alloc` | bytes | Live heap memory in use |
+| `self/sys` | bytes | Total memory obtained from the OS |
+| `self/goroutines` | count | Number of running goroutines |
 
-GPU metrics are only present when NVIDIA GPUs are detected via NVML.
+GPU metrics are only present when NVIDIA GPUs are detected via NVML, and disk/network
+metrics require Linux. Numeric path segments (`cpu/cores/0`, `gpu/0`) become JSON arrays.
 
 ## Development
 
@@ -132,31 +151,31 @@ just test     # Run tests
 ### Project Structure
 
 ```
-cmd/stats-api/main.go       # Entry point, graceful shutdown
+cmd/stats-api/main.go       # Entry point, config, graceful shutdown
 internal/
   metrics/
-    types.go                 # Metric interfaces, ValueType, Range, MetricJSON
-    registry.go              # Global metric registry (thread-safe)
+    types.go                 # Metric interface, ValueType + units, Range, MetricJSON
+    registry.go              # Per-instance registry + Config (NewVariable/NewConstant)
     variable.go              # Variable metrics with history tracking
     constant.go              # Immutable metrics
-    history.go               # Circular buffer with lazy avg/stddev
+    history.go               # Ring buffer; avg/stddev/min/max computed on read
   sources/
-    manager.go               # Source interface, 1-second tick loop
-    cpu.go                   # CPU usage from /proc/stat
-    ram.go                   # Memory from /proc/meminfo
-    disk.go                  # Filesystem + I/O from /proc/diskstats
-    gpu.go                   # NVIDIA GPU via NVML (build tag: gpu)
-    gpu_stub.go              # No-op GPU stub (default)
-    self.go                  # Go runtime memory stats
+    manager.go               # Source interface, tick loop
+    cpu.go                   # Aggregate + per-core CPU from /proc/stat
+    ram.go                   # Memory + swap from /proc/meminfo
+    disk.go / disk_stub.go   # Filesystem + I/O from /proc/diskstats (Linux only)
+    network.go               # Network throughput from /proc/net/dev
+    system.go                # Load average + uptime from /proc
+    gpu.go / gpu_stub.go     # NVIDIA GPU via NVML (build tag: gpu)
+    self.go                  # Go runtime stats
   api/
     router.go                # HTTP routing and CORS
-    handlers.go              # JSON response builders
+    handlers.go              # Stats/health handlers (registry-injected)
     schema.go                # Dynamic JSON Schema generation
+    tree.go                  # Shared flat->nested tree (renders data + schema)
 tests/
   api.bats                   # Integration tests
-  reference-stats.json       # Example stats response
-  reference-schema.json      # Example schema response
-  reference-health.json      # Example health response
+  reference-*.json           # Example responses
 docker-compose.yml           # Build and runtime configuration
 justfile                     # Task runner commands
 ```
@@ -202,6 +221,9 @@ CI removes this file before starting the container since GitHub Actions runners 
 |---|---|---|
 | `PORT` | `3847` | Server listen port |
 | `HOST_PROC` | `/host/proc` | Path to mounted `/proc` |
+| `DISK_PATH` | `/host/mnt/user` (falls back to `/mnt/user`) | Filesystem to report usage for |
+| `SAMPLE_INTERVAL` | `1` | Seconds between sample ticks (accepts fractions) |
+| `HISTORY_SIZE` | `300` | Samples retained per metric |
 
 ## CI/CD
 

@@ -10,25 +10,38 @@ import (
 	"stats-api/internal/metrics"
 )
 
-// CPUSource collects CPU usage metrics
-type CPUSource struct {
-	procPath  string
-	coreCount int
-	percent   *metrics.VariableMetric
-	prevIdle  uint64
-	prevTotal uint64
+type cpuTimes struct {
+	idle, total uint64
+	set         bool
 }
 
-// NewCPUSource creates a new CPU source
-func NewCPUSource(procPath string, coreCount int) *CPUSource {
-	maxPercent := float64(coreCount) * 100
+// CPUSource collects aggregate and per-core CPU usage from /proc/stat.
+type CPUSource struct {
+	procPath string
+
+	aggregate *metrics.VariableMetric
+	cores     []*metrics.VariableMetric
+
+	prevAgg  cpuTimes
+	prevCore []cpuTimes
+}
+
+// NewCPUSource registers cpu/percent (0..coreCount*100) and per-core
+// cpu/cores/{n}/percent (0..100) metrics.
+func NewCPUSource(reg *metrics.Registry, procPath string, coreCount int) *CPUSource {
 	s := &CPUSource{
-		procPath:  procPath,
-		coreCount: coreCount,
+		procPath: procPath,
+		cores:    make([]*metrics.VariableMetric, coreCount),
+		prevCore: make([]cpuTimes, coreCount),
 	}
 
-	s.percent = metrics.NewVariableMetric("cpu/percent", metrics.ValueTypePercent, &metrics.Range{0, maxPercent})
-	metrics.Global().RegisterVariable(s.percent)
+	s.aggregate = reg.NewVariable("cpu/percent", metrics.ValueTypePercent, &metrics.Range{0, float64(coreCount) * 100}).
+		WithDescription("Aggregate CPU usage across all cores")
+
+	for i := range s.cores {
+		s.cores[i] = reg.NewVariable("cpu/cores/"+strconv.Itoa(i)+"/percent", metrics.ValueTypePercent, &metrics.Range{0, 100}).
+			WithDescription("Per-core CPU usage")
+	}
 
 	return s
 }
@@ -40,38 +53,63 @@ func (s *CPUSource) Update(ctx context.Context) error {
 	}
 	defer f.Close()
 
+	coreCount := len(s.cores)
 	scanner := bufio.NewScanner(f)
-	if !scanner.Scan() {
-		return scanner.Err()
-	}
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 8 || !strings.HasPrefix(fields[0], "cpu") {
+			continue
+		}
 
-	line := scanner.Text()
-	fields := strings.Fields(line)
-	if len(fields) < 8 || fields[0] != "cpu" {
-		return nil
-	}
+		idle, total, ok := parseCPUTimes(fields)
+		if !ok {
+			continue
+		}
 
-	// Parse fields: user, nice, system, idle, iowait, irq, softirq
-	var values [7]uint64
-	for i := 0; i < 7; i++ {
-		values[i], _ = strconv.ParseUint(fields[i+1], 10, 64)
-	}
+		if fields[0] == "cpu" {
+			if v := usageFromDelta(idle, total, &s.prevAgg); v != nil {
+				s.aggregate.UpdateValue(*v * float64(coreCount))
+			}
+			continue
+		}
 
-	idle := values[3] + values[4] // idle + iowait
-	total := values[0] + values[1] + values[2] + values[3] + values[4] + values[5] + values[6]
-
-	if s.prevTotal > 0 {
-		idleDelta := idle - s.prevIdle
-		totalDelta := total - s.prevTotal
-		if totalDelta > 0 {
-			usage := (1.0 - float64(idleDelta)/float64(totalDelta)) * 100 * float64(s.coreCount)
-			s.percent.UpdateValue(usage)
+		idx, err := strconv.Atoi(strings.TrimPrefix(fields[0], "cpu"))
+		if err != nil || idx < 0 || idx >= coreCount {
+			continue
+		}
+		if v := usageFromDelta(idle, total, &s.prevCore[idx]); v != nil {
+			s.cores[idx].UpdateValue(*v)
 		}
 	}
-
-	s.prevIdle = idle
-	s.prevTotal = total
-	return nil
+	return scanner.Err()
 }
 
 func (s *CPUSource) Close() error { return nil }
+
+// parseCPUTimes extracts idle (idle+iowait) and total jiffies from a /proc/stat
+// cpu line: fields are [name user nice system idle iowait irq softirq ...].
+func parseCPUTimes(fields []string) (idle, total uint64, ok bool) {
+	var v [7]uint64
+	for i := 0; i < 7; i++ {
+		v[i], _ = strconv.ParseUint(fields[i+1], 10, 64)
+	}
+	idle = v[3] + v[4]
+	total = v[0] + v[1] + v[2] + v[3] + v[4] + v[5] + v[6]
+	return idle, total, true
+}
+
+// usageFromDelta returns busy percent (0..100) since the previous reading, or
+// nil on the first reading. It updates prev in place.
+func usageFromDelta(idle, total uint64, prev *cpuTimes) *float64 {
+	var pct *float64
+	if prev.set {
+		idleDelta := idle - prev.idle
+		totalDelta := total - prev.total
+		if totalDelta > 0 {
+			v := (1.0 - float64(idleDelta)/float64(totalDelta)) * 100
+			pct = &v
+		}
+	}
+	prev.idle, prev.total, prev.set = idle, total, true
+	return pct
+}

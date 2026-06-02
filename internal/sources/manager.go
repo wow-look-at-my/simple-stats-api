@@ -9,31 +9,35 @@ import (
 	"stats-api/internal/metrics"
 )
 
-// Source is the interface for metric collectors
+// Source is the interface for metric collectors.
 type Source interface {
 	Update(ctx context.Context) error
 	Close() error
 }
 
-// Manager handles all metric sources and the tick loop
+// Manager owns the registered sources and the sampling tick loop. It records
+// each completed tick's time on the registry.
 type Manager struct {
+	reg      *metrics.Registry
+	interval time.Duration
+
 	mu      sync.Mutex
 	sources []Source
 }
 
-// NewManager creates a new source manager
-func NewManager() *Manager {
-	return &Manager{}
+// NewManager creates a manager that ticks at the registry's configured interval.
+func NewManager(reg *metrics.Registry) *Manager {
+	return &Manager{reg: reg, interval: reg.Config().Interval}
 }
 
-// Register adds a source to the manager
+// Register adds a source to the manager.
 func (m *Manager) Register(s Source) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sources = append(m.sources, s)
 }
 
-// Tick updates all sources once
+// Tick updates all sources concurrently, once.
 func (m *Manager) Tick(ctx context.Context) {
 	m.mu.Lock()
 	sources := m.sources
@@ -51,15 +55,14 @@ func (m *Manager) Tick(ctx context.Context) {
 	}
 	wg.Wait()
 
-	metrics.Global().SetLastSampleTime(time.Now())
+	m.reg.SetLastSampleTime(time.Now())
 }
 
-// Run starts the tick loop
+// Run ticks once immediately, then on every interval until ctx is cancelled.
 func (m *Manager) Run(ctx context.Context) {
-	// Initial tick
 	m.Tick(ctx)
 
-	ticker := time.NewTicker(time.Duration(metrics.IntervalSeconds) * time.Second)
+	ticker := time.NewTicker(m.interval)
 	defer ticker.Stop()
 
 	for {
@@ -72,7 +75,7 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
-// Close shuts down all sources
+// Close shuts down all sources, returning the last error encountered.
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

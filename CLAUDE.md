@@ -23,21 +23,22 @@ Single external dependency: `github.com/NVIDIA/go-nvml` for GPU monitoring. Ever
 ### Project Structure
 
 ```
-cmd/stats-api/main.go     # Entry point, graceful shutdown
+cmd/stats-api/main.go     # Entry point, env config, graceful shutdown
 internal/
   metrics/                # Core metrics framework
-    types.go              # Metric, ValueType, Range, MetricJSON
-    registry.go           # Global registry with RWMutex
+    types.go              # Metric, ValueType (+Unit), Range, MetricJSON
+    registry.go           # Per-instance Registry + Config (NewVariable/NewConstant)
     variable.go           # VariableMetric with history
     constant.go           # ConstantMetric (immutable)
-    history.go            # Circular buffer, lazy avg/stddev
+    history.go            # Ring buffer; avg/stddev/min/max computed on read
   sources/                # Metric collectors
     manager.go            # Source interface, tick loop
-    cpu.go, ram.go, disk.go, self.go
-    gpu.go              # GPU via NVML (//go:build gpu)
-    gpu_stub.go         # No-op stub (//go:build !gpu)
+    cpu.go, ram.go, network.go, system.go, self.go
+    disk.go, disk_stub.go # Filesystem + I/O (//go:build linux / !linux)
+    gpu.go, gpu_stub.go   # GPU via NVML (//go:build gpu / !gpu)
   api/                    # HTTP layer
     router.go, handlers.go, schema.go
+    tree.go               # Shared flat->nested tree (renders data + schema)
 tests/                    # BATS integration tests
   api.bats                # Test cases against live API
   reference-*.json        # Example API responses
@@ -45,26 +46,27 @@ tests/                    # BATS integration tests
 
 ### Key Design Patterns
 
-- **Thread safety**: RWMutex on the global registry and each variable metric
-- **Circular buffer**: 300-sample history (5 minutes at 1-second intervals), newest first. `History()` returns all except the newest sample
-- **Lazy stats**: Average and standard deviation are computed on read, not on write
-- **Flat-to-nested conversion**: Metrics register with flat paths (e.g., `cpu/percent`) and the API converts them to nested JSON objects. Numeric path segments create arrays (used for GPU indexing)
-- **Optional GPU**: `gpu.go` uses `//go:build gpu` tag; the Docker build passes `-tags gpu`. Without the tag, `gpu_stub.go` provides a no-op `InitGPUSources()`
+- **No global state**: `main` constructs one `*metrics.Registry` (via `metrics.NewRegistry(cfg)`) and injects it into every source and into the API. This keeps instances and tests isolated -- there is no package-level registry.
+- **Thread safety**: an RWMutex guards the registry; each `VariableMetric` has its own RWMutex. Stats are computed on read with no read-path mutation, so concurrent `/stats.json` requests are race-free.
+- **Ring buffer**: `history.go` is a real O(1) ring buffer sized by `Config.HistorySize` (default 300 = 5 min at 1s). `avg`/`stddev`/`rangeObserved` are computed on demand over the retained window; `History()` returns the window newest-first **excluding** the current value.
+- **Flat-to-nested conversion**: metrics use flat paths (e.g. `cpu/percent`); `api/tree.go` builds one nested tree per request and renders both the data response and the JSON schema from it (so they cannot drift). Numeric segments (`gpu/0`, `cpu/cores/0`) become arrays.
+- **Rates**: I/O and network rates are `bytes_per_sec`, computed from measured elapsed time, so they stay correct if `SAMPLE_INTERVAL` changes. `disk/io/*_1m` aggregates are derived from the rate metric's own history (`VariableMetric.RecentSum`), not a second buffer.
+- **Optional GPU / OS portability**: `gpu.go` uses `//go:build gpu` (the Docker build passes `-tags gpu`); `disk.go` is `//go:build linux`. Stubs cover the other cases.
 
 ### Adding New Metric Sources
 
-Implement the `Source` interface in `internal/sources/`:
+Implement the `Source` interface in `internal/sources/`. The constructor takes the registry and creates+registers metrics via `reg.NewVariable` / `reg.NewConstant`:
 
 ```go
 type MySource struct {
     myMetric *metrics.VariableMetric
 }
 
-func NewMySource() *MySource {
-    s := &MySource{}
-    s.myMetric = metrics.NewVariableMetric("category/name", metrics.ValueTypePercent, &metrics.Range{0, 100})
-    metrics.Global().RegisterVariable(s.myMetric)
-    return s
+func NewMySource(reg *metrics.Registry) *MySource {
+    return &MySource{
+        myMetric: reg.NewVariable("category/name", metrics.ValueTypePercent, &metrics.Range{0, 100}).
+            WithDescription("What this measures"),
+    }
 }
 
 func (s *MySource) Update(ctx context.Context) error {
@@ -75,15 +77,13 @@ func (s *MySource) Update(ctx context.Context) error {
 func (s *MySource) Close() error { return nil }
 ```
 
-Register in `cmd/stats-api/main.go`: `manager.Register(sources.NewMySource())`
-
-For constant metrics (values that don't change), use `metrics.NewConstantMetric()` and `registry.RegisterConstant()` instead.
+Register in `cmd/stats-api/main.go`: `manager.Register(sources.NewMySource(reg))`. For values that never change, use `reg.NewConstant(...)`.
 
 ### Metric Types
 
-- `ValueTypePercent`, `ValueTypeBytes`, `ValueTypeTime`, `ValueTypeCount`
+- `ValueTypePercent`, `ValueTypeBytes`, `ValueTypeBytesPerSec`, `ValueTypeSeconds`, `ValueTypeCelsius`, `ValueTypeCount` (see `AllValueTypes`; each maps to a short `unit` via `ValueType.Unit()`)
 - `RangePossible` defines min/max bounds; if set, `percent` is auto-calculated
-- History is a circular buffer (300 samples at 1-second intervals)
+- History size and tick interval come from `metrics.Config` (env: `HISTORY_SIZE`, `SAMPLE_INTERVAL`)
 
 ### API Endpoints
 
