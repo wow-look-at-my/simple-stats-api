@@ -1,3 +1,7 @@
+[private]
+help:
+    @just --list
+
 build:
     chronic docker compose build
 

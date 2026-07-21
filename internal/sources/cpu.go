@@ -1,0 +1,115 @@
+package sources
+
+import (
+	"bufio"
+	"context"
+	"os"
+	"strconv"
+	"strings"
+
+	"stats-api/internal/metrics"
+)
+
+type cpuTimes struct {
+	idle, total uint64
+	set         bool
+}
+
+// CPUSource collects aggregate and per-core CPU usage from /proc/stat.
+type CPUSource struct {
+	procPath string
+
+	aggregate *metrics.VariableMetric
+	cores     []*metrics.VariableMetric
+
+	prevAgg  cpuTimes
+	prevCore []cpuTimes
+}
+
+// NewCPUSource registers cpu/percent (0..coreCount*100) and per-core
+// cpu/cores/{n}/percent (0..100) metrics.
+func NewCPUSource(reg *metrics.Registry, procPath string, coreCount int) *CPUSource {
+	s := &CPUSource{
+		procPath: procPath,
+		cores:    make([]*metrics.VariableMetric, coreCount),
+		prevCore: make([]cpuTimes, coreCount),
+	}
+
+	s.aggregate = reg.NewVariable("cpu/percent", metrics.ValueTypePercent, &metrics.Range{0, float64(coreCount) * 100}).
+		WithDescription("Aggregate CPU usage across all cores")
+
+	for i := range s.cores {
+		s.cores[i] = reg.NewVariable("cpu/cores/"+strconv.Itoa(i)+"/percent", metrics.ValueTypePercent, &metrics.Range{0, 100}).
+			WithDescription("Per-core CPU usage")
+	}
+
+	return s
+}
+
+func (s *CPUSource) Update(ctx context.Context) error {
+	f, err := os.Open(s.procPath + "/stat")
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	coreCount := len(s.cores)
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 8 || !strings.HasPrefix(fields[0], "cpu") {
+			continue
+		}
+
+		idle, total, ok := parseCPUTimes(fields)
+		if !ok {
+			continue
+		}
+
+		if fields[0] == "cpu" {
+			if v := usageFromDelta(idle, total, &s.prevAgg); v != nil {
+				s.aggregate.UpdateValue(*v * float64(coreCount))
+			}
+			continue
+		}
+
+		idx, err := strconv.Atoi(strings.TrimPrefix(fields[0], "cpu"))
+		if err != nil || idx < 0 || idx >= coreCount {
+			continue
+		}
+		if v := usageFromDelta(idle, total, &s.prevCore[idx]); v != nil {
+			s.cores[idx].UpdateValue(*v)
+		}
+	}
+	return scanner.Err()
+}
+
+func (s *CPUSource) Close() error { return nil }
+
+// parseCPUTimes extracts idle (idle+iowait) and total jiffies from a /proc/stat
+// cpu line: fields are [name user nice system idle iowait irq softirq ...].
+func parseCPUTimes(fields []string) (idle, total uint64, ok bool) {
+	var v [7]uint64
+	for i := 0; i < 7; i++ {
+		v[i], _ = strconv.ParseUint(fields[i+1], 10, 64)
+	}
+	idle = v[3] + v[4]
+	total = v[0] + v[1] + v[2] + v[3] + v[4] + v[5] + v[6]
+	return idle, total, true
+}
+
+// usageFromDelta returns busy percent (0..100) since the previous reading, or
+// nil on the first reading. It updates prev in place.
+func usageFromDelta(idle, total uint64, prev *cpuTimes) *float64 {
+	var pct *float64
+	if prev.set {
+		idleDelta := idle - prev.idle
+		totalDelta := total - prev.total
+		if totalDelta > 0 {
+			v := (1.0 - float64(idleDelta)/float64(totalDelta)) * 100
+			pct = &v
+		}
+	}
+	prev.idle, prev.total, prev.set = idle, total, true
+	return pct
+}

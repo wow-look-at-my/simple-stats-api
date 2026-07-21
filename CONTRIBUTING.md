@@ -1,0 +1,80 @@
+# Contributing
+
+## Prerequisites
+
+- [Docker](https://docs.docker.com/get-docker/) and Docker Compose
+- [just](https://github.com/casey/just) command runner
+- [bats](https://github.com/bats-core/bats-core) for running tests
+- [jq](https://jqlang.github.io/jq/) (used by tests)
+
+For local Go development (optional):
+- Go 1.22+
+- NVIDIA GPU + NVML library (for GPU metrics)
+
+## Development Workflow
+
+1. Make your changes
+2. Build and deploy: `just up`
+3. Tests run automatically as part of `just up`
+
+To run tests separately against an already-running container:
+
+```bash
+just test
+```
+
+## Adding a New Metric Source
+
+1. Create a new file in `internal/sources/` (e.g., `temperature.go`)
+2. Implement the `Source` interface:
+   - `Update(ctx context.Context) error` - called every tick
+   - `Close() error` - cleanup on shutdown
+3. The constructor takes a `*metrics.Registry` and creates+registers its metrics
+   with `reg.NewVariable(...)` / `reg.NewConstant(...)` (optionally `.WithDescription(...)`)
+4. Register the source in `cmd/stats-api/main.go`: `manager.Register(sources.NewMySource(reg))`
+
+There is no global registry: the registry is constructed in `main` and injected,
+so sources and tests stay isolated.
+
+### Metric naming conventions
+
+- Use `/` to separate category from metric name: `category/name`
+- Use lowercase with underscores: `disk/io/read_rate`
+- Numeric path segments create JSON arrays: `gpu/0/utilization` becomes `gpu[0].utilization`
+
+### Choosing metric types
+
+| Type | Use for |
+|---|---|
+| `VariableMetric` | Values that change over time (updated every tick) |
+| `ConstantMetric` | Values set once at startup (e.g., total RAM, disk size) |
+
+### Value types
+
+| ValueType | When to use |
+|---|---|
+| `ValueTypePercent` | Percentage values (0-100 or 0-N*100 for multi-core) |
+| `ValueTypeBytes` | Memory, disk, I/O sizes |
+| `ValueTypeBytesPerSec` | Throughput / rates (compute from measured elapsed time) |
+| `ValueTypeSeconds` | Durations, uptime |
+| `ValueTypeCelsius` | Temperatures |
+| `ValueTypeCount` | Counts, load average, other unitless numbers |
+
+The `unit` string in the response is derived automatically from the value type.
+
+## Testing
+
+Tests are integration tests that validate the live API. To add a test:
+
+1. Edit `tests/api.bats`
+2. Follow the existing pattern using `curl` and `jq`
+3. Run with `just test`
+
+If your changes affect the response structure, update the reference JSON files in `tests/`.
+
+## Code Style
+
+- Standard Go formatting (`gofmt`)
+- No external dependencies beyond `go-nvml` unless necessary
+- Thread safety: use `sync.RWMutex` for shared state
+- Read system data from `/proc` using the `HOST_PROC` environment variable path

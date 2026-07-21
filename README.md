@@ -1,0 +1,238 @@
+# simple-stats-api
+
+A lightweight Go-based system metrics API that collects hardware stats from Linux systems and exposes them as JSON. Monitors CPU (aggregate + per-core), RAM + swap, disk usage + I/O, network throughput, system load + uptime, NVIDIA GPUs, and its own runtime, with built-in history tracking, averages, standard deviation, and range metadata.
+
+Runs in Docker with a ~3.5 MiB memory footprint.
+
+## Quick Start
+
+Requires [Docker](https://docs.docker.com/get-docker/) and [just](https://github.com/casey/just).
+
+```bash
+just up      # Build, start, and test
+```
+
+The API is available at `http://localhost:3847`.
+
+## API
+
+### Endpoints
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/v1/stats.json` | All metrics with metadata |
+| `GET /api/v1/stats.schema.json` | JSON Schema for the stats response |
+| `GET /api/v1/health.json` | Health check (`{"status":"ok"}`) |
+
+`/` and `/api` redirect to `/api/v1/stats.json`.
+
+### Response Format
+
+```jsonc
+{
+  "$schema": "http://localhost:3847/api/v1/stats.schema.json",
+  "sampling": {
+    "intervalSeconds": 1,
+    "maxHistorySize": 300,
+    "lastSampleTime": "2025-01-15T12:00:00Z"
+  },
+  "metrics": {
+    "cpu": {
+      "percent": {
+        "value": 12.5,
+        "valueType": "percent",
+        "unit": "%",
+        "description": "Aggregate CPU usage across all cores",
+        "rangePossible": [0, 800],
+        "rangeObserved": [2.1, 45.3],
+        "percent": 1.5625,
+        "history": [11.8, 13.2],
+        "avg": 12.5,
+        "stddev": 0.7
+      },
+      "cores": [{ "percent": { } }]
+    },
+    "ram": { "percent": { }, "used": { }, "total": { }, "swap_used": { }, "swap_total": { } },
+    "disk": { "percent": { }, "used": { }, "total": { },
+              "io": { "read_rate": { }, "write_rate": { }, "read_1m": { }, "write_1m": { } } },
+    "network": { "rx_rate": { }, "tx_rate": { } },
+    "system": { "load": { "1m": { }, "5m": { }, "15m": { } }, "uptime": { } },
+    "gpu": [{ "utilization": { }, "vram": { }, "temperature": { }, "fan_speed": { } }],
+    "self": { "heap_alloc": { }, "sys": { }, "goroutines": { } }
+  }
+}
+```
+
+Each metric object contains:
+
+| Field | Description |
+|---|---|
+| `value` | Current value |
+| `valueType` | One of `percent`, `bytes`, `bytes_per_sec`, `seconds`, `celsius`, `count` |
+| `unit` | Short unit string derived from `valueType` (e.g. `%`, `B`, `B/s`, `s`) |
+| `description` | Human-readable description (omitted when empty) |
+| `rangePossible` | `[min, max]` bounds (`null` if unbounded) |
+| `rangeObserved` | `[min, max]` over the retained history window |
+| `percent` | Value as percentage of `rangePossible` (if set) |
+| `history` | Past samples, newest first, **excluding** the current `value` (up to `maxHistorySize - 1`) |
+| `avg` | Mean over the retained window (including the current value) |
+| `stddev` | Population standard deviation over the retained window |
+
+The full newest-first series is `[value, ...history]`.
+
+### CORS
+
+All origins, methods, and headers are allowed.
+
+### Caching
+
+`Cache-Control: max-age=1` on the stats endpoint.
+
+## Metrics
+
+| Path | Type | Description |
+|---|---|---|
+| `cpu/percent` | percent | Aggregate CPU usage across all cores (0..cores*100) |
+| `cpu/cores/{n}/percent` | percent | Per-core CPU usage (0..100) |
+| `ram/percent` | percent | Memory usage percentage |
+| `ram/used` | bytes | Used memory (MemTotal - MemAvailable) |
+| `ram/total` | bytes | Total memory (constant) |
+| `ram/swap_used` | bytes | Used swap (SwapTotal - SwapFree) |
+| `ram/swap_total` | bytes | Total swap (constant) |
+| `disk/percent` | percent | Filesystem usage percentage |
+| `disk/used` | bytes | Used disk space |
+| `disk/total` | bytes | Total disk space (constant) |
+| `disk/io/read_rate` | bytes_per_sec | Disk read throughput |
+| `disk/io/write_rate` | bytes_per_sec | Disk write throughput |
+| `disk/io/read_1m` | bytes | Bytes read over the last 60 seconds |
+| `disk/io/write_1m` | bytes | Bytes written over the last 60 seconds |
+| `network/rx_rate` | bytes_per_sec | Network receive throughput |
+| `network/tx_rate` | bytes_per_sec | Network transmit throughput |
+| `system/load/{1m,5m,15m}` | count | Load average |
+| `system/uptime` | seconds | Time since boot |
+| `gpu/{n}/utilization` | percent | GPU core utilization |
+| `gpu/{n}/vram` | bytes | GPU VRAM usage |
+| `gpu/{n}/temperature` | celsius | GPU temperature |
+| `gpu/{n}/fan_speed` | percent | GPU fan speed |
+| `self/heap_alloc` | bytes | Live heap memory in use |
+| `self/sys` | bytes | Total memory obtained from the OS |
+| `self/goroutines` | count | Number of running goroutines |
+
+GPU metrics are only present when NVIDIA GPUs are detected via NVML, and disk/network
+metrics require Linux. Numeric path segments (`cpu/cores/0`, `gpu/0`) become JSON arrays.
+
+## Development
+
+### Commands
+
+```bash
+just build    # Build Docker container
+just up       # Build, test, and deploy
+just test     # Run integration tests (requires running container)
+just logs     # Follow container logs
+just down     # Stop container
+```
+
+### Running Tests
+
+**Unit tests** (Go):
+
+```bash
+go-toolchain    # Runs mod tidy, vet, tests with coverage, and build
+```
+
+**Integration tests** ([bats](https://github.com/bats-core/bats-core)) against the live API:
+
+```bash
+just up       # Start the container
+just test     # Run tests
+```
+
+### Project Structure
+
+```
+cmd/stats-api/main.go       # Entry point, config, graceful shutdown
+internal/
+  metrics/
+    types.go                 # Metric interface, ValueType + units, Range, MetricJSON
+    registry.go              # Per-instance registry + Config (NewVariable/NewConstant)
+    variable.go              # Variable metrics with history tracking
+    constant.go              # Immutable metrics
+    history.go               # Ring buffer; avg/stddev/min/max computed on read
+  sources/
+    manager.go               # Source interface, tick loop
+    cpu.go                   # Aggregate + per-core CPU from /proc/stat
+    ram.go                   # Memory + swap from /proc/meminfo
+    disk.go / disk_stub.go   # Filesystem + I/O from /proc/diskstats (Linux only)
+    network.go               # Network throughput from /proc/net/dev
+    system.go                # Load average + uptime from /proc
+    gpu.go / gpu_stub.go     # NVIDIA GPU via NVML (build tag: gpu)
+    self.go                  # Go runtime stats
+  api/
+    router.go                # HTTP routing and CORS
+    handlers.go              # Stats/health handlers (registry-injected)
+    schema.go                # Dynamic JSON Schema generation
+    tree.go                  # Shared flat->nested tree (renders data + schema)
+tests/
+  api.bats                   # Integration tests
+  reference-*.json           # Example responses
+docker-compose.yml           # Build and runtime configuration
+justfile                     # Task runner commands
+```
+
+## Docker
+
+The container uses a multi-stage build:
+1. **Builder**: `golang:1.22` compiles the binary with CGO and `-tags gpu`
+2. **Runtime**: `nvidia/cuda:12.6.3-base-ubuntu24.04` for NVML support
+
+### Volumes
+
+| Host | Container | Purpose |
+|---|---|---|
+| `/proc` | `/host/proc` | System metrics (read-only) |
+| `/mnt/user` | `/host/mnt/user` | Disk stats (read-only) |
+
+### Resource Limits
+
+- Memory: 64 MiB limit (typical usage ~3.5 MiB)
+
+### GPU Support
+
+NVIDIA GPU metrics are enabled by default via `docker-compose.override.yml`, which adds the GPU device reservation. The override file contents:
+
+```yaml
+services:
+  stats-api:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+```
+
+CI removes this file before starting the container since GitHub Actions runners don't have NVIDIA drivers. Without it, the container runs normally but GPU metrics are not collected.
+
+### Environment Variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `PORT` | `3847` | Server listen port |
+| `HOST_PROC` | `/host/proc` | Path to mounted `/proc` |
+| `DISK_PATH` | `/host/mnt/user` (falls back to `/mnt/user`) | Filesystem to report usage for |
+| `SAMPLE_INTERVAL` | `1` | Seconds between sample ticks (accepts fractions) |
+| `HISTORY_SIZE` | `300` | Samples retained per metric |
+
+## CI/CD
+
+Two GitHub Actions workflows run on every push:
+- **Go CI** (`go.yml`): Unit tests via `go-toolchain` (vet, test, coverage, build)
+- **Docker CI** (`ci.yml`): Docker build + BATS integration tests
+
+On the `go-rewrite` branch, the Docker image is published to GitHub Container Registry (GHCR) tagged with the commit SHA and `latest`.
+
+## License
+
+See repository for license details.

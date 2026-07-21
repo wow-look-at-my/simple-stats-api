@@ -1,0 +1,10 @@
+module stats-api
+
+go 1.22
+
+require (
+	github.com/NVIDIA/go-nvml v0.12.4-0
+	github.com/wow-look-at-my/testify v0.0.0-20260217010200-5fd2c08e3abb
+)
+
+require gopkg.in/yaml.v3 v3.0.1 // indirect
