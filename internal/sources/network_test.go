@@ -61,3 +61,32 @@ func TestHasAnyPrefix(t *testing.T) {
 	assert.False(t, hasAnyPrefix("eth0", virtualIfacePrefixes))
 	assert.False(t, hasAnyPrefix("enp3s0", virtualIfacePrefixes))
 }
+
+// An interface disappearing from the sum (unplugged NIC, torn-down container
+// bridge) makes the total drop. The uint64 delta would underflow into a ~1.8e19
+// B/s spike that stays in the metric's history for a whole window, so the
+// sample is dropped instead.
+func TestNetworkSourceIgnoresCounterReset(t *testing.T) {
+	dir := t.TempDir()
+	s := NewNetworkSource(testRegistry(), dir)
+	s.clock = secondTicker()
+
+	header := "h\nh\n"
+	writeNetDev(t, dir, header+"  eth0: 1000 0 0 0 0 0 0 0 500 0 0 0 0 0 0 0\n")
+	require.NoError(t, s.Update(context.Background()))
+	writeNetDev(t, dir, header+"  eth0: 3000 0 0 0 0 0 0 0 1500 0 0 0 0 0 0 0\n")
+	require.NoError(t, s.Update(context.Background()))
+	require.Equal(t, float64(2000), s.rxRate.Value())
+
+	// Counters restart from zero.
+	writeNetDev(t, dir, header+"  eth0: 10 0 0 0 0 0 0 0 5 0 0 0 0 0 0 0\n")
+	require.NoError(t, s.Update(context.Background()))
+	assert.Equal(t, float64(2000), s.rxRate.Value(), "reset sample must not be recorded")
+	assert.Equal(t, float64(1000), s.txRate.Value())
+
+	// The next sample rebases on the new counter rather than staying stuck.
+	writeNetDev(t, dir, header+"  eth0: 110 0 0 0 0 0 0 0 25 0 0 0 0 0 0 0\n")
+	require.NoError(t, s.Update(context.Background()))
+	assert.Equal(t, float64(100), s.rxRate.Value())
+	assert.Equal(t, float64(20), s.txRate.Value())
+}

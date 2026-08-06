@@ -127,3 +127,35 @@ func TestPhysicalDiskRegex(t *testing.T) {
 		assert.Equal(t, tc.match, physicalDiskRegex.MatchString(tc.name), "regex mismatch for %s", tc.name)
 	}
 }
+
+// A disk leaving /proc/diskstats drops the summed counter; the underflowed
+// delta would be a ~1.8e19 B/s spike, so the sample is dropped instead.
+func TestDiskSourceIgnoresCounterReset(t *testing.T) {
+	dir, procDir := t.TempDir(), t.TempDir()
+	s := NewDiskSource(testRegistry(), procDir, dir)
+	s.clock = secondTicker()
+
+	writeDiskstats(t, procDir, "   8       0 sda 100 0 2000 0 200 0 4000 0 0 0 0 0 0 0 0 0 0\n")
+	require.NoError(t, s.Update(context.Background()))
+	writeDiskstats(t, procDir, "   8       0 sda 200 0 4000 0 300 0 8000 0 0 0 0 0 0 0 0 0 0\n")
+	require.NoError(t, s.Update(context.Background()))
+	require.Equal(t, float64(2000*sectorSize), s.readRate.Value())
+
+	writeDiskstats(t, procDir, "   8       0 sda 1 0 10 0 2 0 20 0 0 0 0 0 0 0 0 0 0\n")
+	require.NoError(t, s.Update(context.Background()))
+	assert.Equal(t, float64(2000*sectorSize), s.readRate.Value(), "reset sample must not be recorded")
+	assert.Equal(t, float64(4000*sectorSize), s.writeRate.Value())
+
+	writeDiskstats(t, procDir, "   8       0 sda 2 0 110 0 3 0 120 0 0 0 0 0 0 0 0 0 0\n")
+	require.NoError(t, s.Update(context.Background()))
+	assert.Equal(t, float64(100*sectorSize), s.readRate.Value())
+}
+
+// disk/total is a constant; an unreadable mount would otherwise pin it at 0.
+func TestDiskSourceOmitsTotalWhenStatfsFails(t *testing.T) {
+	reg := testRegistry()
+	NewDiskSource(reg, "/proc", "/nonexistent/mount/path")
+	for _, m := range reg.AllMetrics() {
+		assert.NotEqual(t, "disk/total", m.Path())
+	}
+}

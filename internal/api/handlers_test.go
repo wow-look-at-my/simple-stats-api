@@ -2,8 +2,10 @@ package api
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -124,4 +126,23 @@ func TestWriteJSON(t *testing.T) {
 	var resp map[string]int
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, 1, resp["a"])
+}
+
+// A NaN or Inf anywhere in the tree cannot be marshaled. Encoding straight to
+// the ResponseWriter would emit a 200 with a body truncated mid-object, so the
+// failure has to surface as a 500 instead.
+func TestWriteJSONFailsLoudOnUnencodableValue(t *testing.T) {
+	w := httptest.NewRecorder()
+	writeJSON(w, map[string]float64{"broken": math.NaN()})
+
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	var resp map[string]string
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp), "error body must still be valid JSON")
+	assert.NotEmpty(t, resp["error"])
+}
+
+func TestWriteJSONSetsContentLength(t *testing.T) {
+	w := httptest.NewRecorder()
+	writeJSON(w, map[string]int{"a": 1})
+	assert.Equal(t, strconv.Itoa(w.Body.Len()), w.Header().Get("Content-Length"))
 }

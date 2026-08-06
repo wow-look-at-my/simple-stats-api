@@ -90,17 +90,29 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
+// intEnv reads a positive integer. A set-but-unusable value is a typo in the
+// deployment, not a request for the default, so it stops startup.
 func intEnv(key string, fallback int) int {
-	if v, err := strconv.Atoi(os.Getenv(key)); err == nil && v > 0 {
-		return v
+	raw := os.Getenv(key)
+	if raw == "" {
+		return fallback
 	}
-	return fallback
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		log.Fatalf("%s must be a positive integer, got %q", key, raw)
+	}
+	return v
 }
 
-// durationEnv reads a number of seconds (integer or fractional) from the env.
+// durationEnv reads a positive number of seconds (integer or fractional).
 func durationEnv(key string, fallback time.Duration) time.Duration {
-	if v, err := strconv.ParseFloat(os.Getenv(key), 64); err == nil && v > 0 {
-		return time.Duration(v * float64(time.Second))
+	raw := os.Getenv(key)
+	if raw == "" {
+		return fallback
 	}
-	return fallback
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v <= 0 {
+		log.Fatalf("%s must be a positive number of seconds, got %q", key, raw)
+	}
+	return time.Duration(v * float64(time.Second))
 }

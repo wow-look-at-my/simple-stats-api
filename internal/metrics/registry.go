@@ -1,6 +1,8 @@
 package metrics
 
 import (
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -26,6 +28,7 @@ type Registry struct {
 	mu             sync.RWMutex
 	variables      []*VariableMetric
 	constants      []*ConstantMetric
+	paths          []string
 	lastSampleTime *time.Time
 }
 
@@ -48,8 +51,9 @@ func (r *Registry) Config() Config { return r.cfg }
 func (r *Registry) NewVariable(path string, vt ValueType, rangePossible *Range) *VariableMetric {
 	m := newVariableMetric(path, vt, rangePossible, r.cfg.HistorySize)
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.claimPath(path)
 	r.variables = append(r.variables, m)
-	r.mu.Unlock()
 	return m
 }
 
@@ -57,9 +61,33 @@ func (r *Registry) NewVariable(path string, vt ValueType, rangePossible *Range) 
 func (r *Registry) NewConstant(path string, value float64, vt ValueType, rangePossible *Range) *ConstantMetric {
 	m := newConstantMetric(path, value, vt, rangePossible)
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.claimPath(path)
 	r.constants = append(r.constants, m)
-	r.mu.Unlock()
 	return m
+}
+
+// claimPath records path, panicking if it is malformed or collides with one
+// already registered. The response is a tree keyed by path segments, so a
+// duplicate or a path that nests under another (ram/total vs ram/total/x) would
+// drop one of the two metrics from /stats.json with no other symptom. Paths are
+// compile-time constants, so this fires at startup, before serving. Caller
+// holds the write lock.
+func (r *Registry) claimPath(path string) {
+	if path == "" {
+		panic("metrics: empty metric path")
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "" {
+			panic(fmt.Sprintf("metrics: path %q has an empty segment", path))
+		}
+	}
+	for _, p := range r.paths {
+		if p == path || strings.HasPrefix(p, path+"/") || strings.HasPrefix(path, p+"/") {
+			panic(fmt.Sprintf("metrics: path %q collides with registered path %q", path, p))
+		}
+	}
+	r.paths = append(r.paths, path)
 }
 
 // AllMetrics returns all metrics (variables then constants), sorted by path so

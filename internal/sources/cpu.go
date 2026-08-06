@@ -91,7 +91,11 @@ func (s *CPUSource) Close() error { return nil }
 func parseCPUTimes(fields []string) (idle, total uint64, ok bool) {
 	var v [7]uint64
 	for i := 0; i < 7; i++ {
-		v[i], _ = strconv.ParseUint(fields[i+1], 10, 64)
+		parsed, err := strconv.ParseUint(fields[i+1], 10, 64)
+		if err != nil {
+			return 0, 0, false
+		}
+		v[i] = parsed
 	}
 	idle = v[3] + v[4]
 	total = v[0] + v[1] + v[2] + v[3] + v[4] + v[5] + v[6]
@@ -99,10 +103,12 @@ func parseCPUTimes(fields []string) (idle, total uint64, ok bool) {
 }
 
 // usageFromDelta returns busy percent (0..100) since the previous reading, or
-// nil on the first reading. It updates prev in place.
+// nil on the first reading and whenever the jiffy counters went backwards (a
+// CPU going offline and back resets them, and the uint64 deltas would underflow
+// into a nonsense percentage). It updates prev in place.
 func usageFromDelta(idle, total uint64, prev *cpuTimes) *float64 {
 	var pct *float64
-	if prev.set {
+	if prev.set && idle >= prev.idle && total >= prev.total {
 		idleDelta := idle - prev.idle
 		totalDelta := total - prev.total
 		if totalDelta > 0 {
