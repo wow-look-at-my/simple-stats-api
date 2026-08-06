@@ -21,18 +21,19 @@ type NetworkSource struct {
 	rxRate   *metrics.VariableMetric
 	txRate   *metrics.VariableMetric
 
-	prevRx, prevTx uint64
-	last           time.Time
-	intervalSecs   float64
-	clock          func() time.Time // overridable in tests
+	rxTracker rateTracker
+	txTracker rateTracker
+	clock     func() time.Time // overridable in tests
 }
 
 // NewNetworkSource registers network throughput metrics.
 func NewNetworkSource(reg *metrics.Registry, procPath string) *NetworkSource {
+	interval := reg.Config().Interval.Seconds()
 	return &NetworkSource{
-		procPath:     procPath,
-		intervalSecs: reg.Config().Interval.Seconds(),
-		clock:        time.Now,
+		procPath:  procPath,
+		rxTracker: rateTracker{name: "network/rx_rate", fallback: interval},
+		txTracker: rateTracker{name: "network/tx_rate", fallback: interval},
+		clock:     time.Now,
 		rxRate: reg.NewVariable("network/rx_rate", metrics.ValueTypeBytesPerSec, nil).
 			WithDescription("Network receive throughput"),
 		txRate: reg.NewVariable("network/tx_rate", metrics.ValueTypeBytesPerSec, nil).
@@ -73,15 +74,12 @@ func (s *NetworkSource) Update(ctx context.Context) error {
 	}
 
 	now := s.clock()
-	if !s.last.IsZero() {
-		elapsed := now.Sub(s.last).Seconds()
-		if elapsed <= 0 {
-			elapsed = s.intervalSecs
-		}
-		s.rxRate.UpdateValue(float64(totalRx-s.prevRx) / elapsed)
-		s.txRate.UpdateValue(float64(totalTx-s.prevTx) / elapsed)
+	if v, ok := s.rxTracker.rate(totalRx, now); ok {
+		s.rxRate.UpdateValue(v)
 	}
-	s.prevRx, s.prevTx, s.last = totalRx, totalTx, now
+	if v, ok := s.txTracker.rate(totalTx, now); ok {
+		s.txRate.UpdateValue(v)
+	}
 	return nil
 }
 

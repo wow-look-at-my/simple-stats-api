@@ -6,6 +6,8 @@
 - [just](https://github.com/casey/just) command runner
 - [bats](https://github.com/bats-core/bats-core) for running tests
 - [jq](https://jqlang.github.io/jq/) (used by tests)
+- `chronic` from [moreutils](https://joeyh.name/code/moreutils/) — `just build` and
+  `just test` run through it, so they fail with `chronic: command not found` without it
 
 For local Go development (optional):
 - Go 1.22+
@@ -41,6 +43,9 @@ so sources and tests stay isolated.
 - Use `/` to separate category from metric name: `category/name`
 - Use lowercase with underscores: `disk/io/read_rate`
 - Numeric path segments create JSON arrays: `gpu/0/utilization` becomes `gpu[0].utilization`
+- Paths must be unique and must not nest under each other: registering both
+  `disk/io` and `disk/io/read_rate` panics at startup, because the response tree
+  could only keep one of them
 
 ### Choosing metric types
 
@@ -64,17 +69,23 @@ The `unit` string in the response is derived automatically from the value type.
 
 ## Testing
 
-Tests are integration tests that validate the live API. To add a test:
+Go unit tests live next to the code and run with `go-toolchain` (mod tidy, vet,
+tests with coverage, build). Run it before pushing; CI runs the same thing.
+
+`tests/api.bats` holds integration tests that validate the live API. To add one:
 
 1. Edit `tests/api.bats`
 2. Follow the existing pattern using `curl` and `jq`
-3. Run with `just test`
+3. Run with `just test` (needs a running container)
 
 If your changes affect the response structure, update the reference JSON files in `tests/`.
 
 ## Code Style
 
-- Standard Go formatting (`gofmt`)
-- No external dependencies beyond `go-nvml` unless necessary
+- Standard Go formatting (`gofmt`); `go-toolchain` applies it and will rewrite your files
+- No runtime dependencies beyond `go-nvml` unless necessary (`testify` is test-only)
 - Thread safety: use `sync.RWMutex` for shared state
 - Read system data from `/proc` using the `HOST_PROC` environment variable path
+- Never report a value you could not measure. If a reading is unavailable, return an
+  error from `Update` and leave the metric unregistered — a `0` is indistinguishable
+  from a real zero, and constants freeze that lie in for the process's lifetime

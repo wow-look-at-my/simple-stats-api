@@ -43,3 +43,29 @@ func TestCPUSourceClose(t *testing.T) {
 	s := NewCPUSource(testRegistry(), "/tmp", 1)
 	assert.NoError(t, s.Close())
 }
+
+func TestParseCPUTimesRejectsMalformedLine(t *testing.T) {
+	_, _, ok := parseCPUTimes([]string{"cpu", "100", "0", "50", "800", "50", "0", "0"})
+	assert.True(t, ok)
+
+	// A non-numeric field used to parse as 0 and be reported as a real reading.
+	_, _, ok = parseCPUTimes([]string{"cpu", "100", "0", "bogus", "800", "50", "0", "0"})
+	assert.False(t, ok)
+}
+
+func TestUsageFromDeltaIgnoresCounterReset(t *testing.T) {
+	prev := cpuTimes{}
+	assert.Nil(t, usageFromDelta(100, 1000, &prev), "first reading is a baseline")
+
+	v := usageFromDelta(150, 1200, &prev)
+	require.NotNil(t, v)
+	assert.InDelta(t, 75.0, *v, 1e-9) // 1 - 50/200
+
+	// Counters restart lower: the uint64 deltas would underflow.
+	assert.Nil(t, usageFromDelta(10, 20, &prev))
+
+	// Baseline moved to the new counters, so the next reading is usable again.
+	v = usageFromDelta(20, 40, &prev)
+	require.NotNil(t, v)
+	assert.InDelta(t, 50.0, *v, 1e-9)
+}

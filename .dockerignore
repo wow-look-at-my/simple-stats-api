@@ -1,0 +1,7 @@
+# The image is built from source by the builder stage; everything here is
+# either rebuilt inside it or irrelevant to it.
+.git
+.github
+build/
+tests/
+*.md

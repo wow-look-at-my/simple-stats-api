@@ -61,3 +61,37 @@ func TestRegistryLastSampleTime(t *testing.T) {
 	require.NotNil(t, got)
 	assert.True(t, got.Equal(now))
 }
+
+func TestRegistryRejectsDuplicatePath(t *testing.T) {
+	r := NewRegistry(DefaultConfig())
+	r.NewConstant("ram/total", 1, ValueTypeBytes, nil)
+	assert.Panics(t, func() { r.NewVariable("ram/total", ValueTypeBytes, nil) })
+}
+
+func TestRegistryRejectsNestedPath(t *testing.T) {
+	// A leaf and an object cannot share a path: the response tree would keep
+	// only one of the two metrics.
+	r := NewRegistry(DefaultConfig())
+	r.NewVariable("disk/io", ValueTypeBytes, nil)
+	assert.Panics(t, func() { r.NewVariable("disk/io/read_rate", ValueTypeBytesPerSec, nil) })
+
+	r2 := NewRegistry(DefaultConfig())
+	r2.NewVariable("disk/io/read_rate", ValueTypeBytesPerSec, nil)
+	assert.Panics(t, func() { r2.NewVariable("disk/io", ValueTypeBytes, nil) })
+}
+
+func TestRegistryRejectsMalformedPath(t *testing.T) {
+	r := NewRegistry(DefaultConfig())
+	assert.Panics(t, func() { r.NewVariable("", ValueTypeCount, nil) })
+	assert.Panics(t, func() { r.NewVariable("cpu//percent", ValueTypeCount, nil) })
+	assert.Panics(t, func() { r.NewVariable("cpu/percent/", ValueTypeCount, nil) })
+}
+
+func TestRegistryAcceptsSharedPrefixSegment(t *testing.T) {
+	// "ram/total" and "ram/swap_total" share a segment but neither nests under
+	// the other, so both are fine.
+	r := NewRegistry(DefaultConfig())
+	r.NewConstant("ram/total", 1, ValueTypeBytes, nil)
+	assert.NotPanics(t, func() { r.NewConstant("ram/swap_total", 2, ValueTypeBytes, nil) })
+	assert.Equal(t, 2, len(r.AllMetrics()))
+}

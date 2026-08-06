@@ -1,4 +1,4 @@
-name: CI
+name: Go CI
 
 on:
   push:
@@ -6,6 +6,8 @@ on:
 permissions:
   id-token: write
   contents: write
+  deployments: write
+  artifact-metadata: write
   actions: read
   checks: read
 

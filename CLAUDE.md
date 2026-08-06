@@ -46,9 +46,20 @@ MetricSource.register(new MySource());
 
 ### API Endpoints
 
-- `/api/v1/stats.json` - All metrics with metadata
-- `/api/v1/stats.schema.json` - JSON Schema for validation
+- `/api/v1/stats.json` - All metrics with metadata (Cache-Control: max-age=1)
+- `/api/v1/stats.schema.json` - Dynamically generated JSON Schema
 - `/api/v1/health.json` - Health check
+- `/`, `/api`, `/api/v1` - Redirect chain to stats endpoint
+- CORS enabled for all origins
+
+## Testing
+
+BATS integration tests run against the live container. They validate:
+- Health and schema endpoints
+- Stats response structure (schema link, sampling metadata, metrics)
+- CPU metric fields and value types
+- That the live schema covers every category the live response returns
+- Redirect chain, 404, and CORS behavior
 
 ## Docker Notes
 

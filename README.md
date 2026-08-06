@@ -1,12 +1,15 @@
 # simple-stats-api
 
-A lightweight Go-based system metrics API that collects hardware stats from Linux systems and exposes them as JSON. Monitors CPU (aggregate + per-core), RAM + swap, disk usage + I/O, network throughput, system load + uptime, NVIDIA GPUs, and its own runtime, with built-in history tracking, averages, standard deviation, and range metadata.
+A lightweight Go-based system metrics API that collects hardware stats from Linux systems and exposes them as JSON. Monitors CPU (aggregate +
+per-core), RAM + swap, disk usage + I/O, network throughput, system load + uptime, NVIDIA GPUs, and its own runtime, with built-in history tracking,
+averages, standard deviation, and range metadata.
 
 Runs in Docker with a ~3.5 MiB memory footprint.
 
 ## Quick Start
 
-Requires [Docker](https://docs.docker.com/get-docker/) and [just](https://github.com/casey/just).
+Requires [Docker](https://docs.docker.com/get-docker/), [just](https://github.com/casey/just),
+and `chronic` from [moreutils](https://joeyh.name/code/moreutils/) (the recipes run through it).
 
 ```bash
 just up      # Build, start, and test
@@ -100,7 +103,7 @@ All origins, methods, and headers are allowed.
 | `ram/swap_used` | bytes | Used swap (SwapTotal - SwapFree) |
 | `ram/swap_total` | bytes | Total swap (constant) |
 | `disk/percent` | percent | Filesystem usage percentage |
-| `disk/used` | bytes | Used disk space |
+| `disk/used` | bytes | Used disk space (total minus free, so root-reserved blocks count as used) |
 | `disk/total` | bytes | Total disk space (constant) |
 | `disk/io/read_rate` | bytes_per_sec | Disk read throughput |
 | `disk/io/write_rate` | bytes_per_sec | Disk write throughput |
@@ -120,6 +123,10 @@ All origins, methods, and headers are allowed.
 
 GPU metrics are only present when NVIDIA GPUs are detected via NVML, and disk/network
 metrics require Linux. Numeric path segments (`cpu/cores/0`, `gpu/0`) become JSON arrays.
+
+A metric the host cannot report is **left out** of the response rather than sent as
+`0` — an absent `ram/total` or `gpu/0/fan_speed` means "not measurable here", never
+"zero". Read the schema endpoint to see what the running instance actually exposes.
 
 ## Development
 
@@ -161,6 +168,7 @@ internal/
     history.go               # Ring buffer; avg/stddev/min/max computed on read
   sources/
     manager.go               # Source interface, tick loop
+    rate.go                  # Byte counters -> per-second rates
     cpu.go                   # Aggregate + per-core CPU from /proc/stat
     ram.go                   # Memory + swap from /proc/meminfo
     disk.go / disk_stub.go   # Filesystem + I/O from /proc/diskstats (Linux only)
@@ -213,17 +221,21 @@ services:
               capabilities: [gpu]
 ```
 
-CI removes this file before starting the container since GitHub Actions runners don't have NVIDIA drivers. Without it, the container runs normally but GPU metrics are not collected.
+CI removes this file before starting the container since GitHub Actions runners don't have NVIDIA drivers. Without it, the container runs normally but
+GPU metrics are not collected.
 
 ### Environment Variables
 
 | Variable | Default | Description |
 |---|---|---|
 | `PORT` | `3847` | Server listen port |
-| `HOST_PROC` | `/host/proc` | Path to mounted `/proc` |
+| `HOST_PROC` | `/proc` (compose sets `/host/proc`) | Path to mounted `/proc` |
 | `DISK_PATH` | `/host/mnt/user` (falls back to `/mnt/user`) | Filesystem to report usage for |
 | `SAMPLE_INTERVAL` | `1` | Seconds between sample ticks (accepts fractions) |
 | `HISTORY_SIZE` | `300` | Samples retained per metric |
+
+`SAMPLE_INTERVAL` and `HISTORY_SIZE` must be positive numbers; a set-but-unusable
+value stops startup rather than silently reverting to the default.
 
 ## CI/CD
 
@@ -231,7 +243,9 @@ Two GitHub Actions workflows run on every push:
 - **Go CI** (`go.yml`): Unit tests via `go-toolchain` (vet, test, coverage, build)
 - **Docker CI** (`ci.yml`): Docker build + BATS integration tests
 
-On the `go-rewrite` branch, the Docker image is published to GitHub Container Registry (GHCR) tagged with the commit SHA and `latest`.
+Both build and test on every branch. Publishing to GitHub Container Registry (GHCR),
+tagged with the commit SHA and `latest`, happens only on the default branch, since
+`latest` is a single mutable tag.
 
 ## License
 

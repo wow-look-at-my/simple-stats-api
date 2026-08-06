@@ -2,6 +2,7 @@ package sources
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -34,21 +35,27 @@ func NewSystemSource(reg *metrics.Registry, procPath string) *SystemSource {
 }
 
 func (s *SystemSource) Update(ctx context.Context) error {
-	if data, err := os.ReadFile(s.procPath + "/loadavg"); err == nil {
-		if fields := strings.Fields(string(data)); len(fields) >= 3 {
-			s.load1.UpdateValue(parseFloat(fields[0]))
-			s.load5.UpdateValue(parseFloat(fields[1]))
-			s.load15.UpdateValue(parseFloat(fields[2]))
-		}
-	} else {
+	data, err := os.ReadFile(s.procPath + "/loadavg")
+	if err != nil {
 		return err
 	}
-
-	if data, err := os.ReadFile(s.procPath + "/uptime"); err == nil {
-		if fields := strings.Fields(string(data)); len(fields) >= 1 {
-			s.uptime.UpdateValue(parseFloat(fields[0]))
-		}
+	fields := strings.Fields(string(data))
+	if len(fields) < 3 {
+		return fmt.Errorf("loadavg: want 3+ fields, got %d", len(fields))
 	}
+	s.load1.UpdateValue(parseFloat(fields[0]))
+	s.load5.UpdateValue(parseFloat(fields[1]))
+	s.load15.UpdateValue(parseFloat(fields[2]))
+
+	data, err = os.ReadFile(s.procPath + "/uptime")
+	if err != nil {
+		return err
+	}
+	fields = strings.Fields(string(data))
+	if len(fields) < 1 {
+		return fmt.Errorf("uptime: file is empty")
+	}
+	s.uptime.UpdateValue(parseFloat(fields[0]))
 	return nil
 }
 
