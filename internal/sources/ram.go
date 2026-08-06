@@ -39,10 +39,20 @@ func NewRAMSource(reg *metrics.Registry, procPath string) *RAMSource {
 		log.Printf("ram: cannot read meminfo (%v); ram/total and ram/swap_total will not be reported", err)
 		return s
 	}
-	reg.NewConstant("ram/total", float64(info["MemTotal"]), metrics.ValueTypeBytes, nil).
-		WithDescription("Total physical memory")
-	reg.NewConstant("ram/swap_total", float64(info["SwapTotal"]), metrics.ValueTypeBytes, nil).
-		WithDescription("Total swap space")
+	if total, ok := info["MemTotal"]; ok {
+		reg.NewConstant("ram/total", float64(total), metrics.ValueTypeBytes, nil).
+			WithDescription("Total physical memory")
+	} else {
+		log.Print("ram: meminfo has no MemTotal; ram/total will not be reported")
+	}
+	// SwapTotal is present and 0 on a machine with swap off, which is a real
+	// reading; only an absent key means unknown.
+	if swap, ok := info["SwapTotal"]; ok {
+		reg.NewConstant("ram/swap_total", float64(swap), metrics.ValueTypeBytes, nil).
+			WithDescription("Total swap space")
+	} else {
+		log.Print("ram: meminfo has no SwapTotal; ram/swap_total will not be reported")
+	}
 
 	return s
 }

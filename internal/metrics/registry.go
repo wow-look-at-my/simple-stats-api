@@ -90,8 +90,9 @@ func (r *Registry) claimPath(path string) {
 	r.paths = append(r.paths, path)
 }
 
-// AllMetrics returns all metrics (variables then constants), sorted by path so
-// the response and schema have a stable shape regardless of registration order.
+// AllMetrics returns all metrics, variables first then constants. Order does
+// not reach the response: the tree keys everything by path, and encoding/json
+// emits map keys sorted, so the rendered shape is stable either way.
 func (r *Registry) AllMetrics() []Metric {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

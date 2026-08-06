@@ -8,7 +8,8 @@ Runs in Docker with a ~3.5 MiB memory footprint.
 
 ## Quick Start
 
-Requires [Docker](https://docs.docker.com/get-docker/) and [just](https://github.com/casey/just).
+Requires [Docker](https://docs.docker.com/get-docker/), [just](https://github.com/casey/just),
+and `chronic` from [moreutils](https://joeyh.name/code/moreutils/) (the recipes run through it).
 
 ```bash
 just up      # Build, start, and test
@@ -102,7 +103,7 @@ All origins, methods, and headers are allowed.
 | `ram/swap_used` | bytes | Used swap (SwapTotal - SwapFree) |
 | `ram/swap_total` | bytes | Total swap (constant) |
 | `disk/percent` | percent | Filesystem usage percentage |
-| `disk/used` | bytes | Used disk space |
+| `disk/used` | bytes | Used disk space (total minus free, so root-reserved blocks count as used) |
 | `disk/total` | bytes | Total disk space (constant) |
 | `disk/io/read_rate` | bytes_per_sec | Disk read throughput |
 | `disk/io/write_rate` | bytes_per_sec | Disk write throughput |

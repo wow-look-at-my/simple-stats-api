@@ -121,7 +121,9 @@ func TestPhysicalDiskRegex(t *testing.T) {
 		{"sda", true}, {"sdb", true}, {"sda1", false},
 		{"nvme0n1", true}, {"nvme0n1p1", false},
 		{"vda", true}, {"vda1", false},
-		{"loop0", false}, {"dm-0", false},
+		{"xvda", true}, {"xvda1", false},
+		{"mmcblk0", true}, {"mmcblk0p1", false},
+		{"loop0", false}, {"dm-0", false}, {"sr0", false},
 	}
 	for _, tc := range tests {
 		assert.Equal(t, tc.match, physicalDiskRegex.MatchString(tc.name), "regex mismatch for %s", tc.name)

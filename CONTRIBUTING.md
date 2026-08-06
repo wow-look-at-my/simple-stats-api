@@ -6,6 +6,8 @@
 - [just](https://github.com/casey/just) command runner
 - [bats](https://github.com/bats-core/bats-core) for running tests
 - [jq](https://jqlang.github.io/jq/) (used by tests)
+- `chronic` from [moreutils](https://joeyh.name/code/moreutils/) — `just build` and
+  `just test` run through it, so they fail with `chronic: command not found` without it
 
 For local Go development (optional):
 - Go 1.22+

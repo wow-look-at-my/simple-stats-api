@@ -19,7 +19,9 @@ import (
 
 const sectorSize = 512
 
-var physicalDiskRegex = regexp.MustCompile(`^(sd[a-z]+|nvme\d+n\d+|vd[a-z]+)$`)
+// Whole devices only: partitions (sda1, nvme0n1p1) repeat their parent's
+// sectors and would double-count. xvd* is Xen/EC2, mmcblk* is eMMC/SD.
+var physicalDiskRegex = regexp.MustCompile(`^(sd[a-z]+|nvme\d+n\d+|vd[a-z]+|xvd[a-z]+|mmcblk\d+)$`)
 
 // DiskSource collects filesystem usage and physical-disk I/O throughput.
 type DiskSource struct {

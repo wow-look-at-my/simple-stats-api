@@ -90,3 +90,37 @@ func TestRAMSourceOmitsTotalsWhenMeminfoUnreadable(t *testing.T) {
 		assert.NotEqual(t, "ram/swap_total", m.Path())
 	}
 }
+
+// A meminfo that parses but lacks a total leaves that constant out rather than
+// reporting a machine with zero memory.
+func TestRAMSourceOmitsAbsentTotals(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "meminfo"),
+		[]byte("MemAvailable:    4000000 kB\n"), 0644))
+
+	reg := testRegistry()
+	NewRAMSource(reg, dir)
+	for _, m := range reg.AllMetrics() {
+		assert.NotEqual(t, "ram/total", m.Path())
+		assert.NotEqual(t, "ram/swap_total", m.Path())
+	}
+}
+
+// Swap turned off reports SwapTotal: 0, which is a real reading and must be
+// registered rather than treated as missing.
+func TestRAMSourceKeepsZeroSwapTotal(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "meminfo"),
+		[]byte("MemTotal:        8000000 kB\nMemAvailable:    4000000 kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n"), 0644))
+
+	reg := testRegistry()
+	NewRAMSource(reg, dir)
+	var found bool
+	for _, m := range reg.AllMetrics() {
+		if m.Path() == "ram/swap_total" {
+			found = true
+			assert.Equal(t, float64(0), m.Value())
+		}
+	}
+	assert.True(t, found, "ram/swap_total must be registered when swap is off")
+}
