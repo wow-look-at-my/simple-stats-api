@@ -16,9 +16,11 @@ The container runs on port 3847. Tests use curl against the live API.
 
 ## Architecture
 
-Go-based system metrics API that collects hardware stats from Linux `/proc`, `/sys`, and NVIDIA NVML, exposing them as JSON with rich metadata (history, averages, standard deviation, ranges).
+Go-based system metrics API that collects hardware stats from Linux `/proc`, `/sys`, and NVIDIA NVML, exposing them as JSON with rich metadata
+(history, averages, standard deviation, ranges).
 
-Single external dependency: `github.com/NVIDIA/go-nvml` for GPU monitoring. Everything else uses the Go standard library.
+Single runtime dependency: `github.com/NVIDIA/go-nvml` for GPU monitoring (`stretchr/testify` is test-only). Everything else uses the Go standard
+library.
 
 ### Project Structure
 
@@ -33,6 +35,7 @@ internal/
     history.go            # Ring buffer; avg/stddev/min/max computed on read
   sources/                # Metric collectors
     manager.go            # Source interface, tick loop
+    rate.go               # rateTracker: byte counters -> per-second rates
     cpu.go, ram.go, network.go, system.go, self.go
     disk.go, disk_stub.go # Filesystem + I/O (//go:build linux / !linux)
     gpu.go, gpu_stub.go   # GPU via NVML (//go:build gpu / !gpu)
@@ -46,16 +49,28 @@ tests/                    # BATS integration tests
 
 ### Key Design Patterns
 
-- **No global state**: `main` constructs one `*metrics.Registry` (via `metrics.NewRegistry(cfg)`) and injects it into every source and into the API. This keeps instances and tests isolated -- there is no package-level registry.
-- **Thread safety**: an RWMutex guards the registry; each `VariableMetric` has its own RWMutex. Stats are computed on read with no read-path mutation, so concurrent `/stats.json` requests are race-free.
-- **Ring buffer**: `history.go` is a real O(1) ring buffer sized by `Config.HistorySize` (default 300 = 5 min at 1s). `avg`/`stddev`/`rangeObserved` are computed on demand over the retained window; `History()` returns the window newest-first **excluding** the current value.
-- **Flat-to-nested conversion**: metrics use flat paths (e.g. `cpu/percent`); `api/tree.go` builds one nested tree per request and renders both the data response and the JSON schema from it (so they cannot drift). Numeric segments (`gpu/0`, `cpu/cores/0`) become arrays.
-- **Rates**: I/O and network rates are `bytes_per_sec`, computed from measured elapsed time, so they stay correct if `SAMPLE_INTERVAL` changes. `disk/io/*_1m` aggregates are derived from the rate metric's own history (`VariableMetric.RecentSum`), not a second buffer.
-- **Optional GPU / OS portability**: `gpu.go` uses `//go:build gpu` (the Docker build passes `-tags gpu`); `disk.go` is `//go:build linux`. Stubs cover the other cases.
+- **No global state**: `main` constructs one `*metrics.Registry` (via `metrics.NewRegistry(cfg)`) and injects it into every source and into the API.
+  This keeps instances and tests isolated -- there is no package-level registry.
+- **Thread safety**: an RWMutex guards the registry; each `VariableMetric` has its own RWMutex. Stats are computed on read with no read-path mutation,
+  so concurrent `/stats.json` requests are race-free.
+- **Ring buffer**: `history.go` is a real O(1) ring buffer sized by `Config.HistorySize` (default 300 = 5 min at 1s). `avg`/`stddev`/`rangeObserved`
+  are computed on demand over the retained window; `History()` returns the window newest-first **excluding** the current value.
+- **Flat-to-nested conversion**: metrics use flat paths (e.g. `cpu/percent`); `api/tree.go` builds one nested tree per request and renders both the
+  data response and the JSON schema from it (so they cannot drift). Numeric segments (`gpu/0`, `cpu/cores/0`) become arrays.
+- **Rates**: I/O and network rates are `bytes_per_sec`, computed from measured elapsed time, so they stay correct if `SAMPLE_INTERVAL` changes.
+  `disk/io/*_1m` aggregates are derived from the rate metric's own history (`VariableMetric.RecentSum`), not a second buffer. Every counter goes
+  through `sources/rate.go`, which drops (and logs) a backwards reading instead of underflowing the uint64 delta.
+- **Unique, non-nesting paths**: the registry panics at registration if a path repeats or nests under another (`disk/io` under `disk/io/read_rate`).
+  The response is a tree keyed by path segments, so a collision would silently drop one metric.
+- **Unknown is not zero**: a reading the host cannot provide (unreadable meminfo, failed statfs, an NVML field the device lacks) is left unregistered
+  and its `Update` returns an error. Nothing invents a `0`.
+- **Optional GPU / OS portability**: `gpu.go` uses `//go:build gpu` (the Docker build passes `-tags gpu`); `disk.go` is `//go:build linux`. Stubs
+  cover the other cases.
 
 ### Adding New Metric Sources
 
-Implement the `Source` interface in `internal/sources/`. The constructor takes the registry and creates+registers metrics via `reg.NewVariable` / `reg.NewConstant`:
+Implement the `Source` interface in `internal/sources/`. The constructor takes the registry and creates+registers metrics via `reg.NewVariable` /
+`reg.NewConstant`:
 
 ```go
 type MySource struct {
@@ -81,7 +96,8 @@ Register in `cmd/stats-api/main.go`: `manager.Register(sources.NewMySource(reg))
 
 ### Metric Types
 
-- `ValueTypePercent`, `ValueTypeBytes`, `ValueTypeBytesPerSec`, `ValueTypeSeconds`, `ValueTypeCelsius`, `ValueTypeCount` (see `AllValueTypes`; each maps to a short `unit` via `ValueType.Unit()`)
+- `ValueTypePercent`, `ValueTypeBytes`, `ValueTypeBytesPerSec`, `ValueTypeSeconds`, `ValueTypeCelsius`, `ValueTypeCount` (see `AllValueTypes`; each
+  maps to a short `unit` via `ValueType.Unit()`)
 - `RangePossible` defines min/max bounds; if set, `percent` is auto-calculated
 - History size and tick interval come from `metrics.Config` (env: `HISTORY_SIZE`, `SAMPLE_INTERVAL`)
 
@@ -97,11 +113,16 @@ Register in `cmd/stats-api/main.go`: `manager.Register(sources.NewMySource(reg))
 
 Go unit tests cover the metrics, API, and sources packages. Run with `go-toolchain` (handles mod tidy, vet, test, coverage, and build).
 
+`api/tree_test.go` renders the data and the schema from one tree and walks the
+response against it, so a category that appears in one and not the other fails the
+build (the schema closes objects with `additionalProperties: false`).
+
 BATS integration tests run against the live container. They validate:
-- Health endpoint response
+- Health and schema endpoints
 - Stats response structure (schema link, sampling metadata, metrics)
-- CPU metric fields and value types
-- Redirect chain behavior
+- CPU, RAM, disk, network and system metric fields and value types
+- That the live schema covers every category the live response returns
+- Redirect chain, 404, and CORS behavior
 
 Reference JSON files in `tests/` document the expected response shapes.
 
@@ -111,7 +132,8 @@ Multi-stage build: Go 1.22 builder with `CGO_ENABLED=1` and `-tags gpu` (require
 
 Container mounts `/proc` and `/mnt/user` as read-only at `/host/` prefix. The `HOST_PROC` environment variable points to `/host/proc`.
 
-GPU access uses `docker-compose.override.yml` which adds the NVIDIA device reservation. CI removes this file before starting the container since GitHub Actions runners don't have NVIDIA drivers.
+GPU access uses `docker-compose.override.yml` which adds the NVIDIA device reservation. CI removes this file before starting the container since
+GitHub Actions runners don't have NVIDIA drivers.
 
 Memory limit is 64 MiB; typical usage is ~3.5 MiB.
 
@@ -119,4 +141,8 @@ Memory limit is 64 MiB; typical usage is ~3.5 MiB.
 
 Two GitHub Actions workflows run on every push:
 - `.github/workflows/go.yml` — Go unit tests via `go-toolchain` (vet, test, coverage, build)
-- `.github/workflows/ci.yml` — Docker build + BATS integration tests; on `go-rewrite` branch, publishes to GHCR with SHA and `latest` tags
+- `.github/workflows/ci.yml` — Docker build + BATS integration tests on every branch; publishes to GHCR (SHA + `latest` tags) only on the default
+  branch, since `latest` is one mutable tag
+
+`go.yml`'s permissions block is load-bearing and must stay exactly as written: go-toolchain hard-fails without `contents: write` (dependency-graph
+submission) or `checks: read` + `actions: read` (its all-builds guard).
