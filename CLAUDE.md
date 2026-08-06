@@ -145,5 +145,5 @@ Two GitHub Actions workflows run on every push:
   branch, since `latest` is one mutable tag
 
 `go.yml`'s permissions block is load-bearing and must stay exactly as written: go-toolchain hard-fails without `contents: write` (dependency-graph
-submission), `deployments: write` (it registers the buildhost publish as a GitHub Deployment), or `checks: read` + `actions: read` (its all-builds
-guard).
+submission), `deployments: write` + `artifact-metadata: write` (it registers each buildhost publish as a GitHub Deployment and on the org's linked
+artifacts page), or `checks: read` + `actions: read` (its all-builds guard).
