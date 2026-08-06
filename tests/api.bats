@@ -50,6 +50,44 @@ BASE_URL="http://localhost:3847"
   [[ $(echo "$result" | jq '.metrics.system.load["1m"].value') != "null" ]]
 }
 
+@test "ram and disk metrics are present" {
+  result=$(curl -s "$BASE_URL/api/v1/stats.json")
+  [[ $(echo "$result" | jq -r '.metrics.ram.percent.unit') == "%" ]]
+  [[ $(echo "$result" | jq -r '.metrics.ram.total.valueType') == "bytes" ]]
+  [[ $(echo "$result" | jq '.metrics.ram.total.value') -gt 0 ]]
+  [[ $(echo "$result" | jq -r '.metrics.disk.io.read_rate.valueType') == "bytes_per_sec" ]]
+}
+
+@test "no metric reports an underflowed counter" {
+  # A backwards byte counter used to underflow into a ~1.8e19 B/s reading.
+  result=$(curl -s "$BASE_URL/api/v1/stats.json")
+  [[ $(echo "$result" | jq '[.. | objects | select(has("valueType")) | select(.value > 1e15)] | length') == "0" ]]
+}
+
+@test "schema endpoint returns a draft-07 schema" {
+  result=$(curl -s "$BASE_URL/api/v1/stats.schema.json")
+  [[ $(echo "$result" | jq -r '.["$schema"]') == "http://json-schema.org/draft-07/schema#" ]]
+  [[ $(echo "$result" | jq -r '.properties.metrics.type') == "object" ]]
+}
+
+@test "schema describes every metric category the response returns" {
+  # The schema sets additionalProperties:false, so a category present in the
+  # data but missing from the schema is a client-visible break.
+  data_keys=$(curl -s "$BASE_URL/api/v1/stats.json" | jq -S '.metrics | keys')
+  schema_keys=$(curl -s "$BASE_URL/api/v1/stats.schema.json" | jq -S '.properties.metrics.properties | keys')
+  [[ "$data_keys" == "$schema_keys" ]]
+}
+
+@test "unknown paths return 404" {
+  status=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/nope.json")
+  [[ "$status" == "404" ]]
+}
+
+@test "CORS headers are present" {
+  header=$(curl -s -D - -o /dev/null "$BASE_URL/api/v1/stats.json" | grep -i '^access-control-allow-origin:')
+  [[ "$header" == *"*"* ]]
+}
+
 @test "root redirects to /api" {
   status=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/")
   [[ "$status" == "302" ]]

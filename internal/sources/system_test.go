@@ -32,3 +32,22 @@ func TestSystemSourceMissingLoadavg(t *testing.T) {
 func TestSystemSourceClose(t *testing.T) {
 	assert.NoError(t, NewSystemSource(testRegistry(), "/tmp").Close())
 }
+
+// A missing /proc/uptime used to be swallowed: uptime silently stayed at 0
+// while the tick reported success.
+func TestSystemSourceMissingUptime(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "loadavg"), []byte("0.50 1.25 2.00 1/234 5678\n"), 0644))
+
+	s := NewSystemSource(testRegistry(), dir)
+	assert.Error(t, s.Update(context.Background()))
+}
+
+func TestSystemSourceMalformedLoadavg(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "loadavg"), []byte("0.50\n"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "uptime"), []byte("1.0 2.0\n"), 0644))
+
+	s := NewSystemSource(testRegistry(), dir)
+	assert.Error(t, s.Update(context.Background()))
+}

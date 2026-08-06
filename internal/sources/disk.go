@@ -5,6 +5,7 @@ package sources
 import (
 	"bufio"
 	"context"
+	"log"
 	"math"
 	"os"
 	"regexp"
@@ -18,7 +19,9 @@ import (
 
 const sectorSize = 512
 
-var physicalDiskRegex = regexp.MustCompile(`^(sd[a-z]+|nvme\d+n\d+|vd[a-z]+)$`)
+// Whole devices only: partitions (sda1, nvme0n1p1) repeat their parent's
+// sectors and would double-count. xvd* is Xen/EC2, mmcblk* is eMMC/SD.
+var physicalDiskRegex = regexp.MustCompile(`^(sd[a-z]+|nvme\d+n\d+|vd[a-z]+|xvd[a-z]+|mmcblk\d+)$`)
 
 // DiskSource collects filesystem usage and physical-disk I/O throughput.
 type DiskSource struct {
@@ -35,9 +38,9 @@ type DiskSource struct {
 	samplesPerMinute int
 	intervalSeconds  float64
 
-	clock               func() time.Time // overridable in tests
-	prevRead, prevWrite uint64
-	lastIO              time.Time
+	clock        func() time.Time // overridable in tests
+	readTracker  rateTracker
+	writeTracker rateTracker
 }
 
 // NewDiskSource registers disk metrics. Total capacity is read once up front.
@@ -49,6 +52,8 @@ func NewDiskSource(reg *metrics.Registry, procPath, mountPath string) *DiskSourc
 		intervalSeconds:  interval,
 		samplesPerMinute: int(math.Round(60 / interval)),
 		clock:            time.Now,
+		readTracker:      rateTracker{name: "disk/io/read_rate", fallback: interval},
+		writeTracker:     rateTracker{name: "disk/io/write_rate", fallback: interval},
 	}
 	if s.samplesPerMinute < 1 {
 		s.samplesPerMinute = 1
@@ -67,11 +72,15 @@ func NewDiskSource(reg *metrics.Registry, procPath, mountPath string) *DiskSourc
 	s.write1m = reg.NewVariable("disk/io/write_1m", metrics.ValueTypeBytes, nil).
 		WithDescription("Bytes written over the last 60 seconds")
 
-	var total uint64
-	if stat := (syscall.Statfs_t{}); syscall.Statfs(mountPath, &stat) == nil {
-		total = stat.Blocks * uint64(stat.Bsize)
+	// Capacity is a constant, so a failed statfs here would freeze a made-up 0
+	// into the response for the process's lifetime. Leave it unregistered
+	// instead: absent says "unknown", 0 says "this filesystem has no capacity".
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(mountPath, &stat); err != nil {
+		log.Printf("disk: cannot statfs %s (%v); disk/total will not be reported", mountPath, err)
+		return s
 	}
-	reg.NewConstant("disk/total", float64(total), metrics.ValueTypeBytes, nil).
+	reg.NewConstant("disk/total", float64(stat.Blocks*uint64(stat.Bsize)), metrics.ValueTypeBytes, nil).
 		WithDescription("Total disk capacity")
 
 	return s
@@ -115,21 +124,17 @@ func (s *DiskSource) updateIO() error {
 		return err
 	}
 
+	// Bytes over the last minute: sum of recent per-second rates scaled by the
+	// interval, derived from the rate metric's own history.
 	now := s.clock()
-	if !s.lastIO.IsZero() {
-		elapsed := now.Sub(s.lastIO).Seconds()
-		if elapsed <= 0 {
-			elapsed = s.intervalSeconds
-		}
-		s.readRate.UpdateValue(float64(totalRead-s.prevRead) / elapsed)
-		s.writeRate.UpdateValue(float64(totalWrite-s.prevWrite) / elapsed)
-
-		// Bytes over the last minute: sum of recent per-second rates scaled by
-		// the interval, derived from the rate metric's own history.
+	if v, ok := s.readTracker.rate(totalRead, now); ok {
+		s.readRate.UpdateValue(v)
 		s.read1m.UpdateValue(s.readRate.RecentSum(s.samplesPerMinute) * s.intervalSeconds)
+	}
+	if v, ok := s.writeTracker.rate(totalWrite, now); ok {
+		s.writeRate.UpdateValue(v)
 		s.write1m.UpdateValue(s.writeRate.RecentSum(s.samplesPerMinute) * s.intervalSeconds)
 	}
-	s.prevRead, s.prevWrite, s.lastIO = totalRead, totalWrite, now
 	return nil
 }
 

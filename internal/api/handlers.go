@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
+	"strconv"
 	"time"
 
 	"stats-api/internal/metrics"
@@ -71,9 +73,23 @@ func schemaURL(r *http.Request) string {
 	return scheme + "://" + host + "/api/v1/stats.schema.json"
 }
 
+// writeJSON marshals into a buffer before touching the response. Encoding
+// straight into w would commit a 200 and then truncate the body mid-object if
+// any value failed to marshal (a NaN or Inf metric would do it), handing the
+// client a broken document that still looks successful.
 func writeJSON(w http.ResponseWriter, v interface{}) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		log.Printf("JSON encoding failed: %v", err)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"response encoding failed"}`))
+		return
+	}
+
 	w.Header().Set("Content-Type", "application/json")
-	// A write failure here means the client went away; the status/headers are
-	// already committed, so there's nothing actionable to do.
-	_ = json.NewEncoder(w).Encode(v)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	// A write failure here means the client went away; the status and headers
+	// are already committed, so there's nothing actionable to do.
+	_, _ = w.Write(body)
 }

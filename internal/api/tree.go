@@ -56,6 +56,12 @@ func (n *treeNode) insert(parts []string, m metrics.Metric) {
 		for len(arr.items) <= idx {
 			arr.items = append(arr.items, newObjectNode())
 		}
+		if len(parts) == 2 {
+			// The numeric segment is the last one, so the element is the metric
+			// itself (a/0) rather than an object of metrics (a/0/b).
+			arr.items[idx] = &treeNode{kind: kindLeaf, metric: m}
+			return
+		}
 		arr.items[idx].insert(parts[2:], m)
 		return
 	}
@@ -97,6 +103,9 @@ func (n *treeNode) renderSchema() map[string]interface{} {
 	case kindArray:
 		props := map[string]interface{}{}
 		for _, it := range n.items {
+			if it.kind == kindLeaf {
+				return map[string]interface{}{"type": "array", "items": metricJSONSchema}
+			}
 			for k, c := range it.children {
 				props[k] = c.renderSchema()
 			}

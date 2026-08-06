@@ -56,3 +56,71 @@ func TestReadMemInfo(t *testing.T) {
 	assert.Equal(t, uint64(8000000*1024), info["MemTotal"])
 	assert.Equal(t, uint64(4000000*1024), info["MemAvailable"])
 }
+
+// Kernels before 3.14 have no MemAvailable. Treating the missing key as 0 made
+// used == total, i.e. a confident, permanent report of 100% memory usage.
+func TestRAMSourceRequiresMemAvailable(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "meminfo"),
+		[]byte("MemTotal:        8000000 kB\nMemFree:         2000000 kB\n"), 0644))
+
+	s := NewRAMSource(testRegistry(), dir)
+	err := s.Update(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "MemAvailable")
+	assert.Equal(t, float64(0), s.percent.Value())
+}
+
+func TestRAMSourceRejectsMalformedValue(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "meminfo"),
+		[]byte("MemTotal:        eight kB\nMemAvailable:    4000000 kB\n"), 0644))
+
+	_, err := readMemInfo(dir)
+	assert.Error(t, err)
+}
+
+// Totals are constants: registering an unreadable one as 0 would freeze that
+// lie into every response, so it is left out of the metric set entirely.
+func TestRAMSourceOmitsTotalsWhenMeminfoUnreadable(t *testing.T) {
+	reg := testRegistry()
+	NewRAMSource(reg, "/nonexistent")
+	for _, m := range reg.AllMetrics() {
+		assert.NotEqual(t, "ram/total", m.Path())
+		assert.NotEqual(t, "ram/swap_total", m.Path())
+	}
+}
+
+// A meminfo that parses but lacks a total leaves that constant out rather than
+// reporting a machine with zero memory.
+func TestRAMSourceOmitsAbsentTotals(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "meminfo"),
+		[]byte("MemAvailable:    4000000 kB\n"), 0644))
+
+	reg := testRegistry()
+	NewRAMSource(reg, dir)
+	for _, m := range reg.AllMetrics() {
+		assert.NotEqual(t, "ram/total", m.Path())
+		assert.NotEqual(t, "ram/swap_total", m.Path())
+	}
+}
+
+// Swap turned off reports SwapTotal: 0, which is a real reading and must be
+// registered rather than treated as missing.
+func TestRAMSourceKeepsZeroSwapTotal(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "meminfo"),
+		[]byte("MemTotal:        8000000 kB\nMemAvailable:    4000000 kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n"), 0644))
+
+	reg := testRegistry()
+	NewRAMSource(reg, dir)
+	var found bool
+	for _, m := range reg.AllMetrics() {
+		if m.Path() == "ram/swap_total" {
+			found = true
+			assert.Equal(t, float64(0), m.Value())
+		}
+	}
+	assert.True(t, found, "ram/swap_total must be registered when swap is off")
+}
