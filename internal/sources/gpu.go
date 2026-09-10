@@ -12,7 +12,7 @@ import (
 	"stats-api/internal/metrics"
 )
 
-// GPUSource collects metrics for one NVIDIA GPU via NVML.
+// GPUSource collects metrics for a single NVIDIA GPU via NVML.
 type GPUSource struct {
 	index       int
 	device      nvml.Device
@@ -22,12 +22,8 @@ type GPUSource struct {
 	fanSpeed    *metrics.VariableMetric
 }
 
-// NewGPUSource registers metrics for a single GPU under gpu/{index}/. Each
-// reading is probed once here and only registered if the device supports it:
-// passively cooled cards have no fan and some virtualized devices report no
-// temperature, and a metric pinned at 0 forever reads as "fan stopped" rather
-// than "not measurable". Anything registered is expected to keep working, so a
-// later failure is reported as an error.
+// NewGPUSource registers metrics under gpu/{index}/. Each reading is probed here
+// and registered only when the device supports it: an absent metric says "not measurable".
 func NewGPUSource(reg *metrics.Registry, index int, device nvml.Device, totalVRAM uint64) *GPUSource {
 	prefix := fmt.Sprintf("gpu/%d", index)
 	s := &GPUSource{index: index, device: device}
@@ -100,21 +96,21 @@ func (s *GPUSource) Update(ctx context.Context) error {
 
 func (s *GPUSource) Close() error { return nil }
 
-// InitGPUSources initializes NVML and registers a source per detected GPU.
-// Returns a cleanup function that shuts NVML down. A missing GPU is not an
-// error -- GPU support is optional.
-func InitGPUSources(reg *metrics.Registry, manager *Manager) (cleanup func(), err error) {
+// InitGPUSources registers a source per detected GPU. It returns an NVML cleanup
+// and a per-process usage reader, nil without a GPU. A missing GPU is not an error.
+func InitGPUSources(reg *metrics.Registry, manager *Manager) (cleanup func(), procs GPUProcessReader, err error) {
 	if ret := nvml.Init(); ret != nvml.SUCCESS {
 		log.Printf("NVML not available: %v", nvml.ErrorString(ret))
-		return func() {}, nil
+		return func() {}, nil, nil
 	}
 
 	count, ret := nvml.DeviceGetCount()
 	if ret != nvml.SUCCESS {
 		nvml.Shutdown()
-		return func() {}, nil
+		return func() {}, nil, nil
 	}
 
+	var devices []nvml.Device
 	for i := 0; i < count; i++ {
 		device, ret := nvml.DeviceGetHandleByIndex(i)
 		if ret != nvml.SUCCESS {
@@ -125,8 +121,12 @@ func InitGPUSources(reg *metrics.Registry, manager *Manager) (cleanup func(), er
 			continue
 		}
 		manager.Register(NewGPUSource(reg, i, device, mem.Total))
+		devices = append(devices, device)
 		log.Printf("Registered GPU %d with %d MiB VRAM", i, mem.Total/1024/1024)
 	}
 
-	return func() { nvml.Shutdown() }, nil
+	if len(devices) == 0 {
+		return func() { nvml.Shutdown() }, nil, nil
+	}
+	return func() { nvml.Shutdown() }, newGPUProcessReader(devices), nil
 }

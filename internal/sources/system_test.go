@@ -33,8 +33,8 @@ func TestSystemSourceClose(t *testing.T) {
 	assert.NoError(t, NewSystemSource(testRegistry(), "/tmp").Close())
 }
 
-// A missing /proc/uptime used to be swallowed: uptime silently stayed at 0
-// while the tick reported success.
+// A missing /proc/uptime must fail the tick instead of leaving uptime stale
+// while the tick reports success.
 func TestSystemSourceMissingUptime(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "loadavg"), []byte("0.50 1.25 2.00 1/234 5678\n"), 0644))

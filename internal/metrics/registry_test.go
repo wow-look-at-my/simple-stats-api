@@ -41,12 +41,11 @@ func TestRegistryHistorySizeInjection(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		m.UpdateValue(float64(i))
 	}
-	// History excludes current; capacity is 5, so 4 retained past samples.
 	assert.Equal(t, 4, len(m.ToJSON().History))
 }
 
 func TestRegistryConfigDefaults(t *testing.T) {
-	r := NewRegistry(Config{}) // zero values
+	r := NewRegistry(Config{})
 	assert.Equal(t, time.Second, r.Config().Interval)
 	assert.Equal(t, DefaultHistorySize, r.Config().HistorySize)
 }
@@ -69,8 +68,7 @@ func TestRegistryRejectsDuplicatePath(t *testing.T) {
 }
 
 func TestRegistryRejectsNestedPath(t *testing.T) {
-	// A leaf and an object cannot share a path: the response tree would keep
-	// only one of the two metrics.
+	// A leaf and an object cannot share a path: the response tree would drop a metric.
 	r := NewRegistry(DefaultConfig())
 	r.NewVariable("disk/io", ValueTypeBytes, nil)
 	assert.Panics(t, func() { r.NewVariable("disk/io/read_rate", ValueTypeBytesPerSec, nil) })
@@ -88,10 +86,29 @@ func TestRegistryRejectsMalformedPath(t *testing.T) {
 }
 
 func TestRegistryAcceptsSharedPrefixSegment(t *testing.T) {
-	// "ram/total" and "ram/swap_total" share a segment but neither nests under
-	// the other, so both are fine.
+	// A shared segment without nesting is fine.
 	r := NewRegistry(DefaultConfig())
 	r.NewConstant("ram/total", 1, ValueTypeBytes, nil)
 	assert.NotPanics(t, func() { r.NewConstant("ram/swap_total", 2, ValueTypeBytes, nil) })
 	assert.Equal(t, 2, len(r.AllMetrics()))
+}
+
+func TestRegistryRemovePrefix(t *testing.T) {
+	reg := NewRegistry(DefaultConfig())
+	reg.NewVariable("containers/web/cpu/percent", ValueTypePercent, nil)
+	reg.NewVariable("containers/web/ram/used", ValueTypeBytes, nil)
+	reg.NewConstant("containers/webby/ram/total", 1, ValueTypeBytes, nil)
+	reg.NewVariable("cpu/percent", ValueTypePercent, nil)
+
+	got := reg.RemovePrefix("containers/web")
+	require.Equal(t, 2, got)
+
+	var paths []string
+	for _, m := range reg.AllMetrics() {
+		paths = append(paths, m.Path())
+	}
+	require.Equal(t, 2, len(paths))
+
+	// The freed path can be claimed again without a collision panic.
+	reg.NewVariable("containers/web/cpu/percent", ValueTypePercent, nil)
 }

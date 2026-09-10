@@ -74,7 +74,7 @@ func TestBuildNestedMetrics(t *testing.T) {
 	reg.NewConstant("ram/used", 1024, metrics.ValueTypeBytes, nil)
 	reg.NewConstant("ram/total", 2048, metrics.ValueTypeBytes, nil)
 
-	result := buildNestedMetrics(reg.AllMetrics())
+	result := buildNestedMetrics(reg.AllMetrics(), -1)
 
 	cpu, ok := result["cpu"].(map[string]interface{})
 	require.True(t, ok)
@@ -95,7 +95,7 @@ func TestBuildNestedMetricsWithArray(t *testing.T) {
 	reg.NewConstant("gpu/0/vram", 4096, metrics.ValueTypeBytes, nil)
 	reg.NewConstant("gpu/1/utilization", 50, metrics.ValueTypePercent, nil)
 
-	result := buildNestedMetrics(reg.AllMetrics())
+	result := buildNestedMetrics(reg.AllMetrics(), -1)
 
 	gpu, ok := result["gpu"].([]interface{})
 	require.True(t, ok)
@@ -128,9 +128,7 @@ func TestWriteJSON(t *testing.T) {
 	assert.Equal(t, 1, resp["a"])
 }
 
-// A NaN or Inf anywhere in the tree cannot be marshaled. Encoding straight to
-// the ResponseWriter would emit a 200 with a body truncated mid-object, so the
-// failure has to surface as a 500 instead.
+// A NaN or Inf value cannot be marshaled. The failure must surface as an error status.
 func TestWriteJSONFailsLoudOnUnencodableValue(t *testing.T) {
 	w := httptest.NewRecorder()
 	writeJSON(w, map[string]float64{"broken": math.NaN()})

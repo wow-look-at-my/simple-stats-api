@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile_inline: |
-        FROM golang:1.22 AS builder
+        FROM golang:1.26 AS builder
         WORKDIR /app
         COPY package.json tsconfig.json ./
         COPY src ./src
@@ -15,6 +15,7 @@ services:
     volumes:
       - /proc:/host/proc:ro
       - /mnt/user:/host/mnt/user:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
       - HOST_PROC=/host/proc
     command: ["node", "dist/server.js"]

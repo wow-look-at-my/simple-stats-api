@@ -2,6 +2,7 @@ name: Go CI
 
 on:
   push:
+    branches: ['**']
 
 permissions:
   id-token: write
@@ -14,6 +15,11 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # go-nvml is cgo-only, so the gpu-tagged files type-check only with cgo on for vet as well as the build.
+      CGO_ENABLED: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: wow-look-at-my/go-toolchain@v1
+      - uses: wow-look-at-my/go-toolchain@master
+        with:
+          cgo: true
