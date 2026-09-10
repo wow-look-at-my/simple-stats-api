@@ -102,3 +102,26 @@ BASE_URL="http://localhost:3847"
   status=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1")
   [[ "$status" == "301" ]]
 }
+
+@test "history query parameter caps every history array" {
+  result=$(curl -s "$BASE_URL/api/v1/stats.json?history=0")
+  [[ $(echo "$result" | jq '[.. | objects | select(has("history")) | .history | length] | max') == "0" ]]
+  result=$(curl -s "$BASE_URL/api/v1/stats.json?history=2")
+  [[ $(echo "$result" | jq '[.. | objects | select(has("history")) | .history | length] | max') -le 2 ]]
+  [[ $(curl -s -o /dev/null -w '%{http_code}' "$BASE_URL/api/v1/stats.json?history=-1") == "400" ]]
+}
+
+@test "docker container metrics cover the api's own container" {
+  # docker-compose.yml mounts the daemon socket, so the container that
+  # serves this request is one of the containers it reports on.
+  result=$(curl -s "$BASE_URL/api/v1/stats.json")
+  [[ $(echo "$result" | jq '.metrics.docker.containers.value') -ge 1 ]]
+  self=$(echo "$result" | jq '.metrics.containers["system-stats-api"]')
+  [[ "$self" != "null" ]]
+  [[ $(echo "$self" | jq -r '.cpu.percent.valueType') == "percent" ]]
+  [[ $(echo "$self" | jq -r '.ram.used.valueType') == "bytes" ]]
+  [[ $(echo "$self" | jq '.ram.used.value') -gt 0 ]]
+  [[ $(echo "$self" | jq -r '.network.rx_rate.valueType') == "bytes_per_sec" ]]
+  [[ $(echo "$self" | jq -r '.disk.io.read_rate.valueType') == "bytes_per_sec" ]]
+  [[ $(echo "$self" | jq '.pids.value') -ge 1 ]]
+}

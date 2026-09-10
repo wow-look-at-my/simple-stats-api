@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wow-look-at-my/go-containers/set"
 	"stats-api/internal/metrics"
 )
 
@@ -107,7 +108,7 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 			WithDescription("Running containers reported by the Docker daemon")
 	}
 
-	seen := map[string]bool{}
+	seen := set.New[string]()
 	for _, c := range list {
 		if c.State != "" && c.State != "running" {
 			continue
@@ -117,13 +118,13 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 			log.Printf("docker: container %q skipped: its name cannot be a metric path segment", name)
 			continue
 		}
-		seen[c.ID] = true
+		seen.Add(c.ID)
 		if _, ok := s.byID[c.ID]; !ok {
 			s.byID[c.ID] = s.register(c.ID, name)
 		}
 	}
 	for id, cm := range s.byID {
-		if !seen[id] {
+		if !seen.Contains(id) {
 			s.reg.RemovePrefix("containers/" + cm.name)
 			delete(s.byID, id)
 		}

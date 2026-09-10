@@ -117,12 +117,30 @@ All origins, methods, and headers are allowed.
 | `gpu/{n}/vram` | bytes | GPU VRAM usage |
 | `gpu/{n}/temperature` | celsius | GPU temperature |
 | `gpu/{n}/fan_speed` | percent | GPU fan speed |
+| `docker/containers` | count | Running containers reported by the Docker daemon |
+| `containers/{name}/cpu/percent` | percent | Container CPU usage across all host cores (0..cores*100) |
+| `containers/{name}/ram/used` | bytes | Container memory in use, excluding page cache |
+| `containers/{name}/ram/percent` | percent | Container memory as a share of its limit |
+| `containers/{name}/pids` | count | Processes in the container |
+| `containers/{name}/network/{rx_rate,tx_rate}` | bytes_per_sec | Container network throughput |
+| `containers/{name}/disk/io/{read_rate,write_rate}` | bytes_per_sec | Container block device throughput |
+| `containers/{name}/gpu/utilization` | percent | GPU utilization of the container's processes |
+| `containers/{name}/gpu/vram` | bytes | GPU memory held by the container's processes |
 | `self/heap_alloc` | bytes | Live heap memory in use |
 | `self/sys` | bytes | Total memory obtained from the OS |
 | `self/goroutines` | count | Number of running goroutines |
 
 GPU metrics are only present when NVIDIA GPUs are detected via NVML, and disk/network
 metrics require Linux. Numeric path segments (`cpu/cores/0`, `gpu/0`) become JSON arrays.
+
+Container metrics come from the Docker Engine API over `DOCKER_SOCKET`. The category is
+absent when the socket is not there. A container's metrics appear while it runs and are
+removed when it stops. Per-container GPU figures need NVML and appear only for a container
+whose processes NVML attributes GPU work to. A container whose name is all digits is skipped
+with a log line, because the response tree reads a numeric segment as an array index.
+
+`GET /api/v1/stats.json?history=N` caps every metric's `history` array at N samples. A client
+that polls every second uses `history=0` for the current values alone.
 
 A metric the host cannot report is **left out** of the response rather than sent as
 `0` — an absent `ram/total` or `gpu/0/fan_speed` means "not measurable here", never
@@ -200,6 +218,7 @@ The container uses a multi-stage build:
 |---|---|---|
 | `/proc` | `/host/proc` | System metrics (read-only) |
 | `/mnt/user` | `/host/mnt/user` | Disk stats (read-only) |
+| `/var/run/docker.sock` | `/var/run/docker.sock` | Per-container metrics (read-only) |
 
 ### Resource Limits
 
@@ -231,6 +250,7 @@ GPU metrics are not collected.
 | `PORT` | `3847` | Server listen port |
 | `HOST_PROC` | `/proc` (compose sets `/host/proc`) | Path to mounted `/proc` |
 | `DISK_PATH` | `/host/mnt/user` (falls back to `/mnt/user`) | Filesystem to report usage for |
+| `DOCKER_SOCKET` | `/var/run/docker.sock` | Docker daemon socket for per-container metrics |
 | `SAMPLE_INTERVAL` | `1` | Seconds between sample ticks (accepts fractions) |
 | `HISTORY_SIZE` | `300` | Samples retained per metric |
 

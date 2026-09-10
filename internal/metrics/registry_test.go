@@ -103,16 +103,15 @@ func TestRegistryRemovePrefix(t *testing.T) {
 	reg.NewConstant("containers/webby/ram/total", 1, ValueTypeBytes, nil)
 	reg.NewVariable("cpu/percent", ValueTypePercent, nil)
 
-	if got := reg.RemovePrefix("containers/web"); got != 2 {
-		t.Fatalf("removed %d, want 2 (the sibling prefix must not match)", got)
-	}
+	got := reg.RemovePrefix("containers/web")
+	require.Equal(t, 2, got)
+
 	var paths []string
 	for _, m := range reg.AllMetrics() {
 		paths = append(paths, m.Path())
 	}
-	if len(paths) != 2 {
-		t.Fatalf("left %v", paths)
-	}
+	require.Equal(t, 2, len(paths))
+
 	// The freed path can be claimed again without a collision panic.
 	reg.NewVariable("containers/web/cpu/percent", ValueTypePercent, nil)
 }

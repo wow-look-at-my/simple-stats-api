@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/wow-look-at-my/go-containers/set"
 	"stats-api/internal/metrics"
 )
 
@@ -90,8 +91,8 @@ func readMemInfo(procPath string) (map[string]uint64, error) {
 	}
 	defer f.Close()
 
-	want := map[string]bool{"MemTotal": true, "MemAvailable": true, "SwapTotal": true, "SwapFree": true}
-	out := make(map[string]uint64, len(want))
+	want := set.Of[string]("MemTotal", "MemAvailable", "SwapTotal", "SwapFree")
+	out := make(map[string]uint64, want.Len())
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
@@ -99,7 +100,7 @@ func readMemInfo(procPath string) (map[string]uint64, error) {
 			continue
 		}
 		key := strings.TrimSuffix(fields[0], ":")
-		if !want[key] {
+		if !want.Contains(key) {
 			continue
 		}
 		// values are in kB

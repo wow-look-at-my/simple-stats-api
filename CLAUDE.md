@@ -39,6 +39,9 @@ internal/
     cpu.go, ram.go, network.go, system.go, self.go
     disk.go, disk_stub.go # Filesystem + I/O (//go:build linux / !linux)
     gpu.go, gpu_stub.go   # GPU via NVML (//go:build gpu / !gpu)
+    gpu_processes.go      # Per-process GPU use via NVML (//go:build gpu); feeds containers
+    docker.go             # Docker Engine API client over the unix socket (stdlib only)
+    containers.go         # containers/<name>/* and docker/containers, reconciled per tick
   api/                    # HTTP layer
     router.go, handlers.go, schema.go
     tree.go               # Shared flat->nested tree (renders data + schema)
