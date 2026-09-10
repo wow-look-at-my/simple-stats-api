@@ -18,7 +18,7 @@ func TestTreeNumericLastSegment(t *testing.T) {
 	reg.NewConstant("fans/0", 1200, metrics.ValueTypeCount, nil)
 	reg.NewConstant("fans/1", 900, metrics.ValueTypeCount, nil)
 
-	data := buildNestedMetrics(reg.AllMetrics())
+	data := buildNestedMetrics(reg.AllMetrics(), -1)
 	arr, ok := data["fans"].([]interface{})
 	require.True(t, ok, "fans should render as an array")
 	require.Equal(t, 2, len(arr))
@@ -46,7 +46,7 @@ func TestDataMatchesGeneratedSchema(t *testing.T) {
 	reg.NewConstant("gpu/0/vram", 4<<30, metrics.ValueTypeBytes, &metrics.Range{0, 8 << 30})
 
 	tree := buildTree(reg.AllMetrics())
-	checkAgainstSchema(t, roundTrip(t, tree.renderData()), roundTrip(t, tree.renderSchema()).(map[string]interface{}), "metrics")
+	checkAgainstSchema(t, roundTrip(t, tree.renderData(-1)), roundTrip(t, tree.renderSchema()).(map[string]interface{}), "metrics")
 }
 
 // roundTrip marshals and unmarshals so data and schema are both plain JSON

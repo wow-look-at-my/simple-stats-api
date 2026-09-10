@@ -90,6 +90,43 @@ func (r *Registry) claimPath(path string) {
 	r.paths = append(r.paths, path)
 }
 
+// RemovePrefix unregisters every metric whose path is prefix or nests under
+// it, and frees those paths for re-registration. A container that stops
+// takes its metrics with it. Reporting a frozen last value for a container
+// that is gone reads as a live reading. Returns the number removed.
+func (r *Registry) RemovePrefix(prefix string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	match := func(p string) bool { return p == prefix || strings.HasPrefix(p, prefix+"/") }
+	n := 0
+	keepVars := r.variables[:0]
+	for _, m := range r.variables {
+		if match(m.path) {
+			n++
+			continue
+		}
+		keepVars = append(keepVars, m)
+	}
+	r.variables = keepVars
+	keepConsts := r.constants[:0]
+	for _, m := range r.constants {
+		if match(m.path) {
+			n++
+			continue
+		}
+		keepConsts = append(keepConsts, m)
+	}
+	r.constants = keepConsts
+	keepPaths := r.paths[:0]
+	for _, p := range r.paths {
+		if !match(p) {
+			keepPaths = append(keepPaths, p)
+		}
+	}
+	r.paths = keepPaths
+	return n
+}
+
 // AllMetrics returns all metrics, variables first then constants. Order does
 // not reach the response: the tree keys everything by path, and encoding/json
 // emits map keys sorted, so the rendered shape is stable either way.

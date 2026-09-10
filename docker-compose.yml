@@ -21,6 +21,7 @@ services:
     volumes:
       - /proc:/host/proc:ro
       - /mnt/user:/host/mnt/user:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
       - HOST_PROC=/host/proc
       - NVIDIA_VISIBLE_DEVICES=all

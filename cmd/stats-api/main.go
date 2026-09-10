@@ -47,8 +47,18 @@ func main() {
 	manager.Register(sources.NewSystemSource(reg, procPath))
 	manager.Register(sources.NewSelfSource(reg))
 
-	gpuCleanup, _ := sources.InitGPUSources(reg, manager)
+	gpuCleanup, gpuProcs, _ := sources.InitGPUSources(reg, manager)
 	defer gpuCleanup()
+
+	// Per-container metrics need the daemon socket. Without it the whole
+	// containers category is absent, the honest shape for "not measurable
+	// here", and the log says why.
+	socket := envOr("DOCKER_SOCKET", sources.DefaultDockerSocket)
+	if containers, err := sources.NewContainersSource(reg, socket, runtime.NumCPU(), gpuProcs); err != nil {
+		log.Printf("Container metrics disabled: %v", err)
+	} else {
+		manager.Register(containers)
+	}
 
 	go manager.Run(ctx)
 

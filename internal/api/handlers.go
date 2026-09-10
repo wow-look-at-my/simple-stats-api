@@ -29,10 +29,23 @@ func (a *API) Health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"status": "ok"})
 }
 
-// Stats returns all metrics with sampling metadata.
+// Stats returns all metrics with sampling metadata. The optional `history`
+// query parameter caps the samples in every metric's history array. A
+// client that polls every second wants the current values, not the whole
+// window it already holds, and `history=0` gives it exactly that.
 func (a *API) Stats(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "max-age=1")
 	cfg := a.reg.Config()
+
+	historyCap := -1
+	if raw := r.URL.Query().Get("history"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			http.Error(w, "history must be a non-negative integer", http.StatusBadRequest)
+			return
+		}
+		historyCap = n
+	}
 
 	var lastSampleTime *string
 	if t := a.reg.LastSampleTime(); t != nil {
@@ -47,14 +60,15 @@ func (a *API) Stats(w http.ResponseWriter, r *http.Request) {
 			LastSampleTime:  lastSampleTime,
 			MaxHistorySize:  cfg.HistorySize,
 		},
-		Metrics: buildNestedMetrics(a.reg.AllMetrics()),
+		Metrics: buildNestedMetrics(a.reg.AllMetrics(), historyCap),
 	}
 	writeJSON(w, resp)
 }
 
-// buildNestedMetrics converts flat paths like "cpu/percent" into nested objects.
-func buildNestedMetrics(all []metrics.Metric) map[string]interface{} {
-	return buildTree(all).renderData().(map[string]interface{})
+// buildNestedMetrics converts flat paths like "cpu/percent" into nested
+// objects. historyCap < 0 keeps every retained sample.
+func buildNestedMetrics(all []metrics.Metric, historyCap int) map[string]interface{} {
+	return buildTree(all).renderData(historyCap).(map[string]interface{})
 }
 
 // schemaURL builds an absolute URL to the schema endpoint, honoring a

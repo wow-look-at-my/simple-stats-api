@@ -95,3 +95,24 @@ func TestRegistryAcceptsSharedPrefixSegment(t *testing.T) {
 	assert.NotPanics(t, func() { r.NewConstant("ram/swap_total", 2, ValueTypeBytes, nil) })
 	assert.Equal(t, 2, len(r.AllMetrics()))
 }
+
+func TestRegistryRemovePrefix(t *testing.T) {
+	reg := NewRegistry(DefaultConfig())
+	reg.NewVariable("containers/web/cpu/percent", ValueTypePercent, nil)
+	reg.NewVariable("containers/web/ram/used", ValueTypeBytes, nil)
+	reg.NewConstant("containers/webby/ram/total", 1, ValueTypeBytes, nil)
+	reg.NewVariable("cpu/percent", ValueTypePercent, nil)
+
+	if got := reg.RemovePrefix("containers/web"); got != 2 {
+		t.Fatalf("removed %d, want 2 (the sibling prefix must not match)", got)
+	}
+	var paths []string
+	for _, m := range reg.AllMetrics() {
+		paths = append(paths, m.Path())
+	}
+	if len(paths) != 2 {
+		t.Fatalf("left %v", paths)
+	}
+	// The freed path can be claimed again without a collision panic.
+	reg.NewVariable("containers/web/cpu/percent", ValueTypePercent, nil)
+}

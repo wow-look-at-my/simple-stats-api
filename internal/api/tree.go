@@ -74,21 +74,27 @@ func (n *treeNode) insert(parts []string, m metrics.Metric) {
 	obj.insert(parts[1:], m)
 }
 
-// renderData produces the JSON data value for this node.
-func (n *treeNode) renderData() interface{} {
+// renderData produces the JSON data value for this node. historyCap < 0
+// keeps every retained sample; otherwise each history array is cut to at
+// most historyCap entries (newest first, so the cut drops the oldest).
+func (n *treeNode) renderData(historyCap int) interface{} {
 	switch n.kind {
 	case kindLeaf:
-		return n.metric.ToJSON()
+		j := n.metric.ToJSON()
+		if historyCap >= 0 && len(j.History) > historyCap {
+			j.History = j.History[:historyCap]
+		}
+		return j
 	case kindArray:
 		arr := make([]interface{}, len(n.items))
 		for i, it := range n.items {
-			arr[i] = it.renderData()
+			arr[i] = it.renderData(historyCap)
 		}
 		return arr
 	default:
 		obj := make(map[string]interface{}, len(n.children))
 		for k, c := range n.children {
-			obj[k] = c.renderData()
+			obj[k] = c.renderData(historyCap)
 		}
 		return obj
 	}
