@@ -4,18 +4,20 @@ A lightweight Go-based system metrics API that collects hardware stats from Linu
 per-core), RAM + swap, disk usage + I/O, network throughput, system load + uptime, NVIDIA GPUs, and its own runtime, with built-in history tracking,
 averages, standard deviation, and range metadata.
 
-Runs in Docker with a ~3.5 MiB memory footprint.
+A single static binary with a ~3.5 MiB memory footprint.
 
 ## Quick Start
 
-Requires [Docker](https://docs.docker.com/get-docker/), [just](https://github.com/casey/just),
-and `chronic` from [moreutils](https://joeyh.name/code/moreutils/) (the recipes run through it).
+Every default-branch build is published to [buildhost](https://pazer.build). Install it as a package or fetch the raw binary:
 
 ```bash
-just up      # Build, start, and test
+curl -fsSL https://apt.pazer.build/simple-stats-api/install.sh | sudo sh && sudo apt-get install simple-stats-api
+# or
+curl -fSL "https://dl.pazer.build/simple-stats-api?os=linux&arch=amd64" -o stats-api && chmod +x stats-api
+DISK_PATH=/ ./stats-api
 ```
 
-The API is available at `http://localhost:3847`.
+The API is available at `http://localhost:3847`. The buildhost binary is built without cgo and has no NVML. GPU metrics need the Docker image below.
 
 ## API
 
@@ -133,14 +135,9 @@ All origins, methods, and headers are allowed.
 GPU metrics are only present when NVIDIA GPUs are detected via NVML, and disk/network
 metrics require Linux. Numeric path segments (`cpu/cores/0`, `gpu/0`) become JSON arrays.
 
-Container metrics come from the Docker Engine API over `DOCKER_SOCKET`. The category is
-absent when the socket is not there. A container's metrics appear while it runs and are
-removed when it stops. Per-container GPU figures need NVML and appear only for a container
-whose processes NVML attributes GPU work to. A container whose name is all digits is skipped
-with a log line, because the response tree reads a numeric segment as an array index.
+Container metrics come from the Docker Engine API over `DOCKER_SOCKET`. The category is absent when the socket is not there. A container's metrics appear while it runs and are removed when it stops. Per-container GPU figures need NVML and appear only for a container whose processes NVML attributes GPU work to. A container whose name is all digits is skipped with a log line, because the response tree reads a numeric segment as an array index.
 
-`GET /api/v1/stats.json?history=N` caps every metric's `history` array at N samples. A client
-that polls every second uses `history=0` for the current values alone.
+`GET /api/v1/stats.json?history=N` caps every metric's `history` array at N samples. A client that polls every second uses `history=0` for the current values alone.
 
 A metric the host cannot report is **left out** of the response rather than sent as
 `0` — an absent `ram/total` or `gpu/0/fan_speed` means "not measurable here", never
@@ -148,30 +145,14 @@ A metric the host cannot report is **left out** of the response rather than sent
 
 ## Development
 
-### Commands
+### Build and test
 
 ```bash
-just build    # Build Docker container
-just up       # Build, test, and deploy
-just test     # Run integration tests (requires running container)
-just logs     # Follow container logs
-just down     # Stop container
+CGO_ENABLED=1 go-toolchain --cgo   # mod tidy, vet, unit tests with coverage, build, then the dats suite
+dats test dats                     # the API suite alone, against build/stats-api
 ```
 
-### Running Tests
-
-**Unit tests** (Go):
-
-```bash
-CGO_ENABLED=1 go-toolchain --cgo   # mod tidy, vet, tests with coverage, build (cgo on: go-nvml needs it)
-```
-
-**Integration tests** ([bats](https://github.com/bats-core/bats-core)) against the live API:
-
-```bash
-just up       # Start the container
-just test     # Run tests
-```
+cgo is on because go-nvml is cgo-only, and the `gpu`-tagged files must be reachable by vet. The API suite in `dats/api.dats` starts the built binary on a private port per test and checks the HTTP contract with `curl` and `jq`. No container is involved. Container metrics need a Docker daemon, which a sandboxed test never has. That path is covered by the fake-daemon unit test in `internal/sources`.
 
 ### Project Structure
 
@@ -202,14 +183,13 @@ internal/
     handlers.go              # Stats/health handlers (registry-injected)
     schema.go                # Dynamic JSON Schema generation
     tree.go                  # Shared flat->nested tree (renders data + schema)
-tests/
-  api.bats                   # Integration tests
-  reference-*.json           # Example responses
-docker-compose.yml           # Build and runtime configuration
-justfile                     # Task runner commands
+dats/
+  api.dats                   # HTTP contract tests against the built binary
+  with-server.sh             # starts the binary on a port for one test
+docker-compose.yml           # GPU-capable container build and runtime configuration
 ```
 
-## Docker
+## Docker (GPU deployment)
 
 The container uses a multi-stage build:
 1. **Builder**: `golang:1.26` compiles the binary with CGO and `-tags gpu`
@@ -262,13 +242,7 @@ value stops startup rather than silently reverting to the default.
 
 ## CI/CD
 
-Two GitHub Actions workflows run on every push:
-- **Go CI** (`go.yml`): Unit tests via `go-toolchain` (vet, test, coverage, build)
-- **Docker CI** (`ci.yml`): Docker build + BATS integration tests
-
-Both build and test on every branch. Publishing to GitHub Container Registry (GHCR),
-tagged with the commit SHA and `latest`, happens only on the default branch, since
-`latest` is a single mutable tag.
+One GitHub Actions workflow, `go.yml`, runs `go-toolchain` on every push: vet, unit tests with coverage, the build, and the dats suite. On the default branch it also publishes the binary to buildhost (autorelease), which is where the Quick Start downloads come from.
 
 ## License
 

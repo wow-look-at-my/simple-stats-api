@@ -5,14 +5,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-just build       # Build Docker container
-just up          # Build, test, and deploy (includes restart)
-just test        # Run bats tests (requires running container)
-just logs        # Follow container logs
-just down        # Stop container
+CGO_ENABLED=1 go-toolchain --cgo   # mod tidy, vet, unit tests, build, then the dats suite
+dats test dats                     # the API suite alone, against build/stats-api
 ```
 
-The container runs on port 3847. Tests use curl against the live API.
+The server listens on port 3847 by default. The dats suite starts the built binary itself, on a private port per test. No container is needed to build or test. The default branch publishes the binary to buildhost through go-toolchain's autorelease.
 
 ## Architecture
 
@@ -45,9 +42,9 @@ internal/
   api/                    # HTTP layer
     router.go, handlers.go, schema.go
     tree.go               # Shared flat->nested tree (renders data + schema)
-tests/                    # BATS integration tests
-  api.bats                # Test cases against live API
-  reference-*.json        # Example API responses
+dats/                     # HTTP contract tests (org dats runner; go-toolchain's dats phase)
+  api.dats                # one server per test through with-server.sh
+  with-server.sh          # starts build/stats-api on a port, runs one command, stops it
 ```
 
 ### Key Design Patterns
@@ -67,10 +64,7 @@ tests/                    # BATS integration tests
   The response is a tree keyed by path segments, so a collision would silently drop one metric.
 - **Unknown is not zero**: a reading the host cannot provide (unreadable meminfo, failed statfs, an NVML field the device lacks) is left unregistered
   and its `Update` returns an error. Nothing invents a `0`.
-- **Dynamic metric sets**: containers come and go. `containers.go` registers a container's metrics when it first appears. It calls
-  `Registry.RemovePrefix` when the container stops or the daemon stops answering, because a stale last value reads as a live reading. The container
-  NAME is the path segment, so an all-digit name is skipped (the tree reads a numeric segment as an array index). Per-container GPU use comes from
-  `GPUProcessReader` (NVML process lists mapped through `docker top` host PIDs). It is registered only once work is attributed.
+- **Dynamic metric sets**: containers come and go. `containers.go` registers a container's metrics when it first appears. It calls `Registry.RemovePrefix` when the container stops or the daemon stops answering, because a stale last value reads as a live reading. The container NAME is the path segment, so an all-digit name is skipped (the tree reads a numeric segment as an array index). Per-container GPU use comes from `GPUProcessReader` (NVML process lists mapped through `docker top` host PIDs). It is registered only once work is attributed.
 - **`?history=N`** caps every history array in the response. Pollers use `history=0`.
 - **Optional GPU / OS portability**: `gpu.go` uses `//go:build gpu` (the Docker build passes `-tags gpu`); `disk.go` is `//go:build linux`. Stubs
   cover the other cases.
@@ -125,32 +119,19 @@ Go unit tests cover the metrics, API, and sources packages. Run with `go-toolcha
 response against it, so a category that appears in one and not the other fails the
 build (the schema closes objects with `additionalProperties: false`).
 
-BATS integration tests run against the live container. They validate:
-- Health and schema endpoints
-- Stats response structure (schema link, sampling metadata, metrics)
-- CPU, RAM, disk, network and system metric fields and value types
-- That the live schema covers every category the live response returns
-- Redirect chain, 404, and CORS behavior
-
-Reference JSON files in `tests/` document the expected response shapes.
+`dats/api.dats` is the HTTP contract. It covers health, the schema, the sampling block, every host category's fields and value types, and the schema covering every category the response returns. It also covers redirects, 404, CORS, the `history` cap, and the containers category being absent without a daemon socket. Each test runs `dats/with-server.sh <port> '<command>'`. That script starts `build/stats-api` on the port with `SAMPLE_INTERVAL=0.2`, waits for health, runs the command with `BASE_URL` set, and stops the server. Give every new test its own port. The suite is sandboxed with `network: false`. A test can only reach its own loopback server. Container metrics cannot be exercised there: that path is the fake-daemon unit test in `internal/sources/containers_test.go`.
 
 ## Docker Notes
 
-Multi-stage build: Go 1.26 builder with `CGO_ENABLED=1` and `-tags gpu` (required for NVML), then NVIDIA CUDA 12.6.3 base runtime.
+`docker-compose.yml` is the GPU-capable deployment: a Go 1.26 builder with `CGO_ENABLED=1` and `-tags gpu` (required for NVML), then the NVIDIA CUDA 12.6.3 base runtime. The buildhost binary is built by go-toolchain without cgo and has no NVML.
 
-Container mounts `/proc` and `/mnt/user` as read-only at `/host/` prefix. The `HOST_PROC` environment variable points to `/host/proc`.
+Container mounts `/proc`, `/mnt/user` and the Docker socket as read-only at `/host/` prefix. The `HOST_PROC` environment variable points to `/host/proc`.
 
-GPU access uses `docker-compose.override.yml` which adds the NVIDIA device reservation. CI removes this file before starting the container since
-GitHub Actions runners don't have NVIDIA drivers.
-
-Memory limit is 64 MiB; typical usage is ~3.5 MiB.
+GPU access uses `docker-compose.override.yml` which adds the NVIDIA device reservation. Memory limit is 64 MiB. Typical usage is ~3.5 MiB.
 
 ## CI/CD
 
-Two GitHub Actions workflows run on every push:
-- `.github/workflows/go.yml` — Go unit tests via `go-toolchain` (vet, test, coverage, build). It runs with `cgo: true` and `CGO_ENABLED=1` in the job env, because go-nvml is cgo-only and the `gpu`-tagged files must be reachable by vet. Locally: `CGO_ENABLED=1 go-toolchain --cgo`.
-- `.github/workflows/ci.yml` — Docker build + BATS integration tests on every branch; publishes to GHCR (SHA + `latest` tags) only on the default
-  branch, since `latest` is one mutable tag
+One workflow, `.github/workflows/go.yml`, runs `go-toolchain` on every push: vet, unit tests with coverage, the build, and the dats suite. It runs with `cgo: true` and `CGO_ENABLED=1` in the job env, because go-nvml is cgo-only and the `gpu`-tagged files must be reachable by vet. Locally: `CGO_ENABLED=1 go-toolchain --cgo`. On the default branch go-toolchain's autorelease publishes the binary to buildhost.
 
 `go.yml`'s permissions block is load-bearing and must stay exactly as written: go-toolchain hard-fails without `contents: write` (dependency-graph
 submission), `deployments: write` + `artifact-metadata: write` (it registers each buildhost publish as a GitHub Deployment and on the org's linked
