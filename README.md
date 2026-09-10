@@ -163,7 +163,7 @@ just down     # Stop container
 **Unit tests** (Go):
 
 ```bash
-go-toolchain    # Runs mod tidy, vet, tests with coverage, and build
+CGO_ENABLED=1 go-toolchain --cgo   # mod tidy, vet, tests with coverage, build (cgo on: go-nvml needs it)
 ```
 
 **Integration tests** ([bats](https://github.com/bats-core/bats-core)) against the live API:
@@ -193,6 +193,9 @@ internal/
     network.go               # Network throughput from /proc/net/dev
     system.go                # Load average + uptime from /proc
     gpu.go / gpu_stub.go     # NVIDIA GPU via NVML (build tag: gpu)
+    gpu_processes.go         # Per-process GPU use via NVML (build tag: gpu)
+    docker.go                # Docker Engine API client over the unix socket
+    containers.go            # Per-container metrics, reconciled every tick
     self.go                  # Go runtime stats
   api/
     router.go                # HTTP routing and CORS

@@ -67,6 +67,11 @@ tests/                    # BATS integration tests
   The response is a tree keyed by path segments, so a collision would silently drop one metric.
 - **Unknown is not zero**: a reading the host cannot provide (unreadable meminfo, failed statfs, an NVML field the device lacks) is left unregistered
   and its `Update` returns an error. Nothing invents a `0`.
+- **Dynamic metric sets**: containers come and go. `containers.go` registers a container's metrics when it first appears. It calls
+  `Registry.RemovePrefix` when the container stops or the daemon stops answering, because a stale last value reads as a live reading. The container
+  NAME is the path segment, so an all-digit name is skipped (the tree reads a numeric segment as an array index). Per-container GPU use comes from
+  `GPUProcessReader` (NVML process lists mapped through `docker top` host PIDs). It is registered only once work is attributed.
+- **`?history=N`** caps every history array in the response. Pollers use `history=0`.
 - **Optional GPU / OS portability**: `gpu.go` uses `//go:build gpu` (the Docker build passes `-tags gpu`); `disk.go` is `//go:build linux`. Stubs
   cover the other cases.
 
@@ -143,7 +148,7 @@ Memory limit is 64 MiB; typical usage is ~3.5 MiB.
 ## CI/CD
 
 Two GitHub Actions workflows run on every push:
-- `.github/workflows/go.yml` — Go unit tests via `go-toolchain` (vet, test, coverage, build)
+- `.github/workflows/go.yml` — Go unit tests via `go-toolchain` (vet, test, coverage, build). It runs with `cgo: true` and `CGO_ENABLED=1` in the job env, because go-nvml is cgo-only and the `gpu`-tagged files must be reachable by vet. Locally: `CGO_ENABLED=1 go-toolchain --cgo`.
 - `.github/workflows/ci.yml` — Docker build + BATS integration tests on every branch; publishes to GHCR (SHA + `latest` tags) only on the default
   branch, since `latest` is one mutable tag
 
