@@ -136,7 +136,7 @@ Reference JSON files in `tests/` document the expected response shapes.
 
 ## Docker Notes
 
-Multi-stage build: Go 1.22 builder with `CGO_ENABLED=1` and `-tags gpu` (required for NVML), then NVIDIA CUDA 12.6.3 base runtime.
+Multi-stage build: Go 1.26 builder with `CGO_ENABLED=1` and `-tags gpu` (required for NVML), then NVIDIA CUDA 12.6.3 base runtime.
 
 Container mounts `/proc` and `/mnt/user` as read-only at `/host/` prefix. The `HOST_PROC` environment variable points to `/host/proc`.
 

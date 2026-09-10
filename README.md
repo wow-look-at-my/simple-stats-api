@@ -212,7 +212,7 @@ justfile                     # Task runner commands
 ## Docker
 
 The container uses a multi-stage build:
-1. **Builder**: `golang:1.22` compiles the binary with CGO and `-tags gpu`
+1. **Builder**: `golang:1.26` compiles the binary with CGO and `-tags gpu`
 2. **Runtime**: `nvidia/cuda:12.6.3-base-ubuntu24.04` for NVML support
 
 ### Volumes
