@@ -16,7 +16,7 @@ import (
 	"stats-api/internal/metrics"
 )
 
-// fakeDaemon serves the three Docker Engine API calls the source makes over
+// fakeDaemon serves the Docker Engine API calls the source makes over
 // a unix socket, from state the test mutates between ticks.
 type fakeDaemon struct {
 	mu         sync.Mutex
@@ -122,7 +122,7 @@ func TestContainersSourceLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	s.clock = secondTicker()
 
-	// First tick: registration, memory and pids are immediate, rates need a delta.
+	// The initial tick registers metrics. Memory and pids are immediate, rates need a delta.
 	require.NoError(t, s.Update(context.Background()))
 	v, ok := metricValue(t, reg, "docker/containers")
 	require.True(t, ok)
@@ -140,8 +140,6 @@ func TestContainersSourceLifecycle(t *testing.T) {
 	v, _ = metricValue(t, reg, "containers/web/gpu/vram")
 	assert.Equal(t, float64(512<<20), v)
 
-	// Second tick, one second later: the container used 2s of CPU while the
-	// system used 8s across 4 online cpus, and moved 1000 rx / 4000 read bytes.
 	d.mu.Lock()
 	d.stats["aaa"] = statsAt(3_000_000_000, 108_000_000_000, 300<<20, 1<<30, 100<<20, 2000, 6000, 7)
 	d.mu.Unlock()
@@ -157,7 +155,7 @@ func TestContainersSourceLifecycle(t *testing.T) {
 	v, _ = metricValue(t, reg, "containers/web/disk/io/write_rate")
 	assert.Equal(t, 12000.0, v)
 
-	// A second container appears, the first stops: its metrics go with it.
+	// Another container appears and the earlier stops: its metrics go with it.
 	d.mu.Lock()
 	d.containers = []dockerContainer{{ID: "bbb", Names: []string{"/db"}, State: "running"}}
 	d.stats["bbb"] = statsAt(0, 1, 10<<20, 0, 0, 0, 0, 1)

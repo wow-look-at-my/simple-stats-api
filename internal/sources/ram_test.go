@@ -24,10 +24,8 @@ SwapFree:         600000 kB
 	s := NewRAMSource(reg, dir)
 	require.NoError(t, s.Update(context.Background()))
 
-	// used = 8000000 - 4000000 = 4000000 kB = 50%
 	assert.Equal(t, float64(50), s.percent.Value())
 	assert.Equal(t, float64(4000000*1024), s.used.Value())
-	// swap used = 1000000 - 600000 = 400000 kB
 	assert.Equal(t, float64(400000*1024), s.swapUsed.Value())
 
 	// ram/total and ram/swap_total registered up front as constants.
@@ -57,8 +55,8 @@ func TestReadMemInfo(t *testing.T) {
 	assert.Equal(t, uint64(4000000*1024), info["MemAvailable"])
 }
 
-// Kernels before 3.14 have no MemAvailable. Treating the missing key as 0 made
-// used == total, i.e. a confident, permanent report of 100% memory usage.
+// An old kernel has no MemAvailable. A missing key must not read as a
+// confident, permanent report of full memory usage.
 func TestRAMSourceRequiresMemAvailable(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "meminfo"),
@@ -80,8 +78,7 @@ func TestRAMSourceRejectsMalformedValue(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// Totals are constants: registering an unreadable one as 0 would freeze that
-// lie into every response, so it is left out of the metric set entirely.
+// Totals are constants: an unreadable total is left out of the metric set.
 func TestRAMSourceOmitsTotalsWhenMeminfoUnreadable(t *testing.T) {
 	reg := testRegistry()
 	NewRAMSource(reg, "/nonexistent")
@@ -92,7 +89,7 @@ func TestRAMSourceOmitsTotalsWhenMeminfoUnreadable(t *testing.T) {
 }
 
 // A meminfo that parses but lacks a total leaves that constant out rather than
-// reporting a machine with zero memory.
+// reporting a machine with no memory.
 func TestRAMSourceOmitsAbsentTotals(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "meminfo"),
@@ -106,7 +103,7 @@ func TestRAMSourceOmitsAbsentTotals(t *testing.T) {
 	}
 }
 
-// Swap turned off reports SwapTotal: 0, which is a real reading and must be
+// Swap turned off reports an empty SwapTotal, which is a real reading and must be
 // registered rather than treated as missing.
 func TestRAMSourceKeepsZeroSwapTotal(t *testing.T) {
 	dir := t.TempDir()

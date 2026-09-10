@@ -7,10 +7,7 @@ import (
 	"stats-api/internal/metrics"
 )
 
-// metricTree groups metrics into a nested structure by their '/'-separated
-// paths. It is built once per request and rendered into both the data response
-// and the JSON schema, so the two cannot drift. Numeric path segments
-// (e.g. gpu/0/...) form arrays; everything else forms objects.
+// nodeKind classifies a tree node. A numeric path segment forms an array element.
 type nodeKind int
 
 const (
@@ -30,7 +27,8 @@ func newObjectNode() *treeNode {
 	return &treeNode{kind: kindObject, children: map[string]*treeNode{}}
 }
 
-// buildTree assembles a metricTree rooted at an object node.
+// buildTree groups metrics by path. The data response and the schema both
+// render from it, so the two cannot drift.
 func buildTree(all []metrics.Metric) *treeNode {
 	root := newObjectNode()
 	for _, m := range all {
@@ -57,8 +55,7 @@ func (n *treeNode) insert(parts []string, m metrics.Metric) {
 			arr.items = append(arr.items, newObjectNode())
 		}
 		if len(parts) == 2 {
-			// The numeric segment is the last one, so the element is the metric
-			// itself (a/0) rather than an object of metrics (a/0/b).
+			// A trailing numeric segment makes the element the metric itself.
 			arr.items[idx] = &treeNode{kind: kindLeaf, metric: m}
 			return
 		}
@@ -74,9 +71,8 @@ func (n *treeNode) insert(parts []string, m metrics.Metric) {
 	obj.insert(parts[1:], m)
 }
 
-// renderData produces the JSON data value for this node. historyCap < 0
-// keeps every retained sample; otherwise each history array is cut to at
-// most historyCap entries (newest first, so the cut drops the oldest).
+// renderData produces the JSON data value. A negative historyCap keeps every
+// sample; otherwise each history array keeps at most historyCap newest entries.
 func (n *treeNode) renderData(historyCap int) interface{} {
 	switch n.kind {
 	case kindLeaf:
@@ -100,8 +96,7 @@ func (n *treeNode) renderData(historyCap int) interface{} {
 	}
 }
 
-// renderSchema produces the JSON Schema fragment for this node. Array item
-// properties are the union across all elements (all GPUs share a shape).
+// renderSchema produces the JSON Schema fragment. Array items take the union of every element's properties.
 func (n *treeNode) renderSchema() map[string]interface{} {
 	switch n.kind {
 	case kindLeaf:

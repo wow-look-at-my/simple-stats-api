@@ -22,13 +22,13 @@ func TestCPUSourceUpdate(t *testing.T) {
 
 	s := NewCPUSource(testRegistry(), dir, 1)
 
-	// First update: baseline only, no value yet.
+	// The initial update sets the baseline only, no value yet.
 	require.NoError(t, s.Update(context.Background()))
 
 	statContent2 := "cpu  200 0 100 900 50 0 0 0 0 0\ncpu0 200 0 100 900 50 0 0 0 0 0\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "stat"), []byte(statContent2), 0644))
 
-	// Second update computes usage for both aggregate and core 0.
+	// The next update computes usage for the aggregate and the core.
 	require.NoError(t, s.Update(context.Background()))
 	assert.Greater(t, s.aggregate.Value(), float64(0))
 	assert.Greater(t, s.cores[0].Value(), float64(0))
@@ -48,7 +48,7 @@ func TestParseCPUTimesRejectsMalformedLine(t *testing.T) {
 	_, _, ok := parseCPUTimes([]string{"cpu", "100", "0", "50", "800", "50", "0", "0"})
 	assert.True(t, ok)
 
-	// A non-numeric field used to parse as 0 and be reported as a real reading.
+	// A non-numeric field must not be reported as a real reading.
 	_, _, ok = parseCPUTimes([]string{"cpu", "100", "0", "bogus", "800", "50", "0", "0"})
 	assert.False(t, ok)
 }
@@ -59,7 +59,7 @@ func TestUsageFromDeltaIgnoresCounterReset(t *testing.T) {
 
 	v := usageFromDelta(150, 1200, &prev)
 	require.NotNil(t, v)
-	assert.InDelta(t, 75.0, *v, 1e-9) // 1 - 50/200
+	assert.InDelta(t, 75.0, *v, 1e-9)
 
 	// Counters restart lower: the uint64 deltas would underflow.
 	assert.Nil(t, usageFromDelta(10, 20, &prev))

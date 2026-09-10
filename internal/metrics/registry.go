@@ -14,7 +14,7 @@ type Config struct {
 	HistorySize int           // samples retained per variable metric
 }
 
-// DefaultConfig returns the standard 1-second / 300-sample configuration.
+// DefaultConfig returns the standard interval and history size.
 func DefaultConfig() Config {
 	return Config{Interval: time.Second, HistorySize: DefaultHistorySize}
 }
@@ -67,12 +67,9 @@ func (r *Registry) NewConstant(path string, value float64, vt ValueType, rangePo
 	return m
 }
 
-// claimPath records path, panicking if it is malformed or collides with one
-// already registered. The response is a tree keyed by path segments, so a
-// duplicate or a path that nests under another (ram/total vs ram/total/x) would
-// drop one of the two metrics from /stats.json with no other symptom. Paths are
-// compile-time constants, so this fires at startup, before serving. Caller
-// holds the write lock.
+// claimPath records path. It panics on a malformed path, a duplicate, or a
+// path that nests under a registered path: the response tree would silently
+// drop a metric. Caller holds the write lock.
 func (r *Registry) claimPath(path string) {
 	if path == "" {
 		panic("metrics: empty metric path")
@@ -90,10 +87,8 @@ func (r *Registry) claimPath(path string) {
 	r.paths = append(r.paths, path)
 }
 
-// RemovePrefix unregisters every metric whose path is prefix or nests under
-// it, and frees those paths for re-registration. A container that stops
-// takes its metrics with it. Reporting a frozen last value for a container
-// that is gone reads as a live reading. Returns the number removed.
+// RemovePrefix unregisters every metric at prefix or nested under it and frees
+// those paths. A stopped container must not keep a frozen value. Returns the count removed.
 func (r *Registry) RemovePrefix(prefix string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -127,9 +122,8 @@ func (r *Registry) RemovePrefix(prefix string) int {
 	return n
 }
 
-// AllMetrics returns all metrics, variables first then constants. Order does
-// not reach the response: the tree keys everything by path, and encoding/json
-// emits map keys sorted, so the rendered shape is stable either way.
+// AllMetrics returns every metric. Order never reaches the response: the tree
+// keys everything by path and encoding/json sorts map keys.
 func (r *Registry) AllMetrics() []Metric {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -150,7 +144,7 @@ func (r *Registry) SetLastSampleTime(t time.Time) {
 	r.lastSampleTime = &t
 }
 
-// LastSampleTime returns the most recent tick time, or nil before the first tick.
+// LastSampleTime returns the most recent tick time, or nil before any tick.
 func (r *Registry) LastSampleTime() *time.Time {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

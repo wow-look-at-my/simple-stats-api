@@ -41,12 +41,11 @@ func TestRegistryHistorySizeInjection(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		m.UpdateValue(float64(i))
 	}
-	// History excludes current; capacity is 5, so 4 retained past samples.
 	assert.Equal(t, 4, len(m.ToJSON().History))
 }
 
 func TestRegistryConfigDefaults(t *testing.T) {
-	r := NewRegistry(Config{}) // zero values
+	r := NewRegistry(Config{})
 	assert.Equal(t, time.Second, r.Config().Interval)
 	assert.Equal(t, DefaultHistorySize, r.Config().HistorySize)
 }
@@ -69,8 +68,7 @@ func TestRegistryRejectsDuplicatePath(t *testing.T) {
 }
 
 func TestRegistryRejectsNestedPath(t *testing.T) {
-	// A leaf and an object cannot share a path: the response tree would keep
-	// only one of the two metrics.
+	// A leaf and an object cannot share a path: the response tree would drop a metric.
 	r := NewRegistry(DefaultConfig())
 	r.NewVariable("disk/io", ValueTypeBytes, nil)
 	assert.Panics(t, func() { r.NewVariable("disk/io/read_rate", ValueTypeBytesPerSec, nil) })

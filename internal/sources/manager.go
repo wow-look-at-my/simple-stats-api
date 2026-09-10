@@ -37,7 +37,7 @@ func (m *Manager) Register(s Source) {
 	m.sources = append(m.sources, s)
 }
 
-// Tick updates all sources concurrently, once.
+// Tick updates all sources concurrently and records the tick time.
 func (m *Manager) Tick(ctx context.Context) {
 	m.mu.Lock()
 	sources := m.sources
@@ -58,7 +58,7 @@ func (m *Manager) Tick(ctx context.Context) {
 	m.reg.SetLastSampleTime(time.Now())
 }
 
-// Run ticks once immediately, then on every interval until ctx is cancelled.
+// Run ticks immediately, then on every interval until ctx is cancelled.
 func (m *Manager) Run(ctx context.Context) {
 	m.Tick(ctx)
 

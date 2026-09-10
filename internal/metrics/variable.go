@@ -52,8 +52,7 @@ func (m *VariableMetric) UpdateValue(v float64) {
 	m.history.Sample(v)
 }
 
-// RecentSum returns the sum of up to the k most recent samples, used to derive
-// windowed aggregates (e.g. bytes over the last minute) from a rate metric.
+// RecentSum returns the sum of up to the k most recent samples.
 func (m *VariableMetric) RecentSum(k int) float64 {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
