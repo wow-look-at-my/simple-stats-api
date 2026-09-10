@@ -40,5 +40,5 @@ func TestConstantMetricWithRange(t *testing.T) {
 
 	require.NotNil(t, j.RangePossible)
 	require.NotNil(t, j.Percent)
-	assert.Equal(t, float64(50), *j.Percent) // 100/200*100
+	assert.Equal(t, float64(50), *j.Percent)
 }

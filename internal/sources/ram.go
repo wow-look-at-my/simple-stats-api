@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/wow-look-at-my/go-containers/set"
 	"stats-api/internal/metrics"
 )
 
@@ -20,8 +21,7 @@ type RAMSource struct {
 	swapUsed *metrics.VariableMetric
 }
 
-// NewRAMSource registers memory metrics. Totals are read once up front so the
-// metric set is stable from startup.
+// NewRAMSource registers memory metrics. Totals are read at startup only.
 func NewRAMSource(reg *metrics.Registry, procPath string) *RAMSource {
 	s := &RAMSource{procPath: procPath}
 	s.percent = reg.NewVariable("ram/percent", metrics.ValueTypePercent, &metrics.Range{0, 100}).
@@ -31,9 +31,7 @@ func NewRAMSource(reg *metrics.Registry, procPath string) *RAMSource {
 	s.swapUsed = reg.NewVariable("ram/swap_used", metrics.ValueTypeBytes, nil).
 		WithDescription("Used swap (SwapTotal - SwapFree)")
 
-	// Totals are constants, so an unreadable meminfo here would freeze a made-up
-	// 0 into the response for the process's lifetime. Leave them unregistered
-	// instead: absent says "unknown", 0 says "this machine has no memory".
+	// Totals are constants. An unreadable meminfo must leave them absent, never frozen at a made-up value.
 	info, err := readMemInfo(procPath)
 	if err != nil {
 		log.Printf("ram: cannot read meminfo (%v); ram/total and ram/swap_total will not be reported", err)
@@ -45,8 +43,7 @@ func NewRAMSource(reg *metrics.Registry, procPath string) *RAMSource {
 	} else {
 		log.Print("ram: meminfo has no MemTotal; ram/total will not be reported")
 	}
-	// SwapTotal is present and 0 on a machine with swap off, which is a real
-	// reading; only an absent key means unknown.
+	// SwapTotal is present and empty with swap off. That is a real reading; only an absent key means unknown.
 	if swap, ok := info["SwapTotal"]; ok {
 		reg.NewConstant("ram/swap_total", float64(swap), metrics.ValueTypeBytes, nil).
 			WithDescription("Total swap space")
@@ -69,8 +66,7 @@ func (s *RAMSource) Update(ctx context.Context) error {
 	}
 	avail, ok := info["MemAvailable"]
 	if !ok {
-		// Kernels before 3.14 lack it. Guessing from MemFree would report a
-		// wrong number as confidently as a right one.
+		// An old kernel lacks it. A guess from MemFree would report a wrong number confidently.
 		return fmt.Errorf("meminfo has no MemAvailable")
 	}
 	used := memTotal - avail
@@ -90,8 +86,8 @@ func readMemInfo(procPath string) (map[string]uint64, error) {
 	}
 	defer f.Close()
 
-	want := map[string]bool{"MemTotal": true, "MemAvailable": true, "SwapTotal": true, "SwapFree": true}
-	out := make(map[string]uint64, len(want))
+	want := set.Of[string]("MemTotal", "MemAvailable", "SwapTotal", "SwapFree")
+	out := make(map[string]uint64, want.Len())
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
@@ -99,7 +95,7 @@ func readMemInfo(procPath string) (map[string]uint64, error) {
 			continue
 		}
 		key := strings.TrimSuffix(fields[0], ":")
-		if !want[key] {
+		if !want.Contains(key) {
 			continue
 		}
 		// values are in kB

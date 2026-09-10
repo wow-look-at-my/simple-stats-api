@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// secondTicker returns a clock that advances exactly one second per call, so
-// rate = delta / 1s = delta, keeping byte-rate assertions exact.
+// secondTicker returns a clock whose every call lands a full tick later, so
+// the rate equals the delta and byte-rate assertions stay exact.
 func secondTicker() func() time.Time {
 	base := time.Unix(0, 0)
 	return func() time.Time {
@@ -58,7 +58,6 @@ func TestDiskSourceUpdateIO(t *testing.T) {
 	writeDiskstats(t, procDir, "   8       0 sda 200 0 4000 0 300 0 8000 0 0 0 0 0 0 0 0 0 0\n")
 	require.NoError(t, s.Update(context.Background()))
 
-	// (4000-2000) sectors * 512 / 1s
 	assert.Equal(t, float64(2000*sectorSize), s.readRate.Value())
 	assert.Equal(t, float64(4000*sectorSize), s.writeRate.Value())
 }
@@ -82,7 +81,7 @@ func TestDiskSourceFiltersPartitions(t *testing.T) {
 `)
 	require.NoError(t, s.Update(context.Background()))
 
-	// sda + nvme0n1 + vda (not sda1): 3*1000 sectors read, 3*2000 written.
+	// sda, nvme0n1 and vda count; the partition sda1 does not.
 	assert.Equal(t, float64(3000*sectorSize), s.readRate.Value())
 	assert.Equal(t, float64(6000*sectorSize), s.writeRate.Value())
 }
@@ -92,15 +91,13 @@ func TestDiskSourceOneMinuteDerivedFromHistory(t *testing.T) {
 	s := NewDiskSource(testRegistry(), procDir, dir)
 	s.clock = secondTicker()
 
-	// Three steady ticks of +1000 read sectors each (after the baseline).
+	// Steady ticks after the baseline.
 	for i := 0; i < 4; i++ {
 		sectors := 1000 * (i + 1)
 		writeDiskstats(t, procDir, "   8       0 sda 100 0 "+strconv.Itoa(sectors)+" 0 200 0 "+strconv.Itoa(sectors)+" 0 0 0 0 0 0 0 0 0 0\n")
 		require.NoError(t, s.Update(context.Background()))
 	}
 
-	// Each post-baseline tick read 1000 sectors. read_1m sums the per-second
-	// rates over the window: 3 ticks * 1000 sectors * 512 bytes.
 	assert.Equal(t, float64(3*1000*sectorSize), s.read1m.Value())
 }
 
@@ -130,8 +127,8 @@ func TestPhysicalDiskRegex(t *testing.T) {
 	}
 }
 
-// A disk leaving /proc/diskstats drops the summed counter; the underflowed
-// delta would be a ~1.8e19 B/s spike, so the sample is dropped instead.
+// A disk leaving /proc/diskstats drops the summed counter. The delta would
+// underflow into a spike, so the sample is dropped instead.
 func TestDiskSourceIgnoresCounterReset(t *testing.T) {
 	dir, procDir := t.TempDir(), t.TempDir()
 	s := NewDiskSource(testRegistry(), procDir, dir)
@@ -153,7 +150,7 @@ func TestDiskSourceIgnoresCounterReset(t *testing.T) {
 	assert.Equal(t, float64(100*sectorSize), s.readRate.Value())
 }
 
-// disk/total is a constant; an unreadable mount would otherwise pin it at 0.
+// disk/total is a constant; an unreadable mount must leave it absent.
 func TestDiskSourceOmitsTotalWhenStatfsFails(t *testing.T) {
 	reg := testRegistry()
 	NewDiskSource(reg, "/proc", "/nonexistent/mount/path")

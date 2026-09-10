@@ -26,8 +26,7 @@ type CPUSource struct {
 	prevCore []cpuTimes
 }
 
-// NewCPUSource registers cpu/percent (0..coreCount*100) and per-core
-// cpu/cores/{n}/percent (0..100) metrics.
+// NewCPUSource registers the aggregate cpu/percent and per-core cpu/cores/{n}/percent metrics.
 func NewCPUSource(reg *metrics.Registry, procPath string, coreCount int) *CPUSource {
 	s := &CPUSource{
 		procPath: procPath,
@@ -86,8 +85,7 @@ func (s *CPUSource) Update(ctx context.Context) error {
 
 func (s *CPUSource) Close() error { return nil }
 
-// parseCPUTimes extracts idle (idle+iowait) and total jiffies from a /proc/stat
-// cpu line: fields are [name user nice system idle iowait irq softirq ...].
+// parseCPUTimes extracts idle (idle+iowait) and total jiffies from a /proc/stat cpu line.
 func parseCPUTimes(fields []string) (idle, total uint64, ok bool) {
 	var v [7]uint64
 	for i := 0; i < 7; i++ {
@@ -102,10 +100,8 @@ func parseCPUTimes(fields []string) (idle, total uint64, ok bool) {
 	return idle, total, true
 }
 
-// usageFromDelta returns busy percent (0..100) since the previous reading, or
-// nil on the first reading and whenever the jiffy counters went backwards (a
-// CPU going offline and back resets them, and the uint64 deltas would underflow
-// into a nonsense percentage). It updates prev in place.
+// usageFromDelta returns busy percent since the previous reading and updates prev.
+// It returns nil without a previous reading, or when the jiffy counters went backwards.
 func usageFromDelta(idle, total uint64, prev *cpuTimes) *float64 {
 	var pct *float64
 	if prev.set && idle >= prev.idle && total >= prev.total {

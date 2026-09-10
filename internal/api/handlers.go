@@ -29,10 +29,21 @@ func (a *API) Health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"status": "ok"})
 }
 
-// Stats returns all metrics with sampling metadata.
+// Stats returns all metrics with sampling metadata. The optional `history`
+// query parameter caps every metric's history array, so a poller can skip the window it already holds.
 func (a *API) Stats(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "max-age=1")
 	cfg := a.reg.Config()
+
+	historyCap := -1
+	if raw := r.URL.Query().Get("history"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			http.Error(w, "history must be a non-negative integer", http.StatusBadRequest)
+			return
+		}
+		historyCap = n
+	}
 
 	var lastSampleTime *string
 	if t := a.reg.LastSampleTime(); t != nil {
@@ -47,18 +58,17 @@ func (a *API) Stats(w http.ResponseWriter, r *http.Request) {
 			LastSampleTime:  lastSampleTime,
 			MaxHistorySize:  cfg.HistorySize,
 		},
-		Metrics: buildNestedMetrics(a.reg.AllMetrics()),
+		Metrics: buildNestedMetrics(a.reg.AllMetrics(), historyCap),
 	}
 	writeJSON(w, resp)
 }
 
-// buildNestedMetrics converts flat paths like "cpu/percent" into nested objects.
-func buildNestedMetrics(all []metrics.Metric) map[string]interface{} {
-	return buildTree(all).renderData().(map[string]interface{})
+// buildNestedMetrics nests flat paths like "cpu/percent". A negative historyCap keeps every sample.
+func buildNestedMetrics(all []metrics.Metric, historyCap int) map[string]interface{} {
+	return buildTree(all).renderData(historyCap).(map[string]interface{})
 }
 
-// schemaURL builds an absolute URL to the schema endpoint, honoring a
-// forwarding proxy's scheme so the link is correct behind TLS.
+// schemaURL builds an absolute schema URL. It honors a forwarding proxy's scheme.
 func schemaURL(r *http.Request) string {
 	scheme := "http"
 	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
@@ -73,10 +83,8 @@ func schemaURL(r *http.Request) string {
 	return scheme + "://" + host + "/api/v1/stats.schema.json"
 }
 
-// writeJSON marshals into a buffer before touching the response. Encoding
-// straight into w would commit a 200 and then truncate the body mid-object if
-// any value failed to marshal (a NaN or Inf metric would do it), handing the
-// client a broken document that still looks successful.
+// writeJSON marshals before it touches the response. A stream encoder would
+// commit a success status and then truncate the body on a NaN or Inf value.
 func writeJSON(w http.ResponseWriter, v interface{}) {
 	body, err := json.Marshal(v)
 	if err != nil {
@@ -89,7 +97,6 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	// A write failure here means the client went away; the status and headers
-	// are already committed, so there's nothing actionable to do.
+	// A write failure means the client went away. The status is already committed.
 	_, _ = w.Write(body)
 }

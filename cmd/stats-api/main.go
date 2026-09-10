@@ -47,8 +47,16 @@ func main() {
 	manager.Register(sources.NewSystemSource(reg, procPath))
 	manager.Register(sources.NewSelfSource(reg))
 
-	gpuCleanup, _ := sources.InitGPUSources(reg, manager)
+	gpuCleanup, gpuProcs, _ := sources.InitGPUSources(reg, manager)
 	defer gpuCleanup()
+
+	// Without the daemon socket the containers category is absent, and the log says why.
+	socket := envOr("DOCKER_SOCKET", sources.DefaultDockerSocket)
+	if containers, err := sources.NewContainersSource(reg, socket, runtime.NumCPU(), gpuProcs); err != nil {
+		log.Printf("Container metrics disabled: %v", err)
+	} else {
+		manager.Register(containers)
+	}
 
 	go manager.Run(ctx)
 
@@ -90,8 +98,7 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-// intEnv reads a positive integer. A set-but-unusable value is a typo in the
-// deployment, not a request for the default, so it stops startup.
+// intEnv reads a positive integer. A set but unusable value stops startup.
 func intEnv(key string, fallback int) int {
 	raw := os.Getenv(key)
 	if raw == "" {

@@ -2,6 +2,7 @@ name: Docker CI
 
 on:
   push:
+    branches: ['**']
   workflow_dispatch:
 
 permissions:
@@ -38,8 +39,7 @@ jobs:
         if: failure()
         run: docker compose logs
 
-  # ghcr.io/<repo>:latest is a single mutable tag, so publishing is restricted
-  # to the default branch. The build and the tests above run on every branch.
+  # ghcr.io/<repo>:latest is one mutable tag, so only the default branch publishes.
   publish:
     needs: build-and-test
     runs-on: ubuntu-latest

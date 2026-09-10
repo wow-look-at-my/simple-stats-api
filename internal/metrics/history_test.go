@@ -30,7 +30,6 @@ func TestSampleAndHistory(t *testing.T) {
 	h := NewValueHistory(DefaultHistorySize)
 
 	h.Sample(10)
-	// Single sample: History() excludes the newest -> empty
 	assert.Equal(t, 0, len(h.History()))
 
 	h.Sample(20)
@@ -39,7 +38,6 @@ func TestSampleAndHistory(t *testing.T) {
 	assert.Equal(t, float64(10), hist[0])
 
 	h.Sample(30)
-	// Newest-first excluding current: [20, 10]
 	hist = h.History()
 	require.Equal(t, 2, len(hist))
 	assert.Equal(t, float64(20), hist[0])
@@ -54,9 +52,8 @@ func TestRingBufferOverflow(t *testing.T) {
 	assert.Equal(t, DefaultHistorySize, h.Len())
 	assert.Equal(t, DefaultHistorySize-1, len(h.History()))
 
-	// Most recent retained value is the last sampled; oldest has rotated out.
 	hist := h.History()
-	assert.Equal(t, float64(DefaultHistorySize+8), hist[0]) // second newest
+	assert.Equal(t, float64(DefaultHistorySize+8), hist[0])
 }
 
 func TestStatsAvgStddevMinMax(t *testing.T) {
@@ -71,17 +68,16 @@ func TestStatsAvgStddevMinMax(t *testing.T) {
 	assert.Equal(t, float64(10), min)
 	assert.Equal(t, float64(30), max)
 
-	// population stddev of [10,20,30] = sqrt(200/3)
 	assert.LessOrEqual(t, math.Abs(stddev-math.Sqrt(200.0/3.0)), 1e-9)
 }
 
 func TestStatsWindowedMinMax(t *testing.T) {
 	// min/max are windowed: an extreme that rotates out no longer counts.
 	h := NewValueHistory(3)
-	h.Sample(100) // will rotate out
+	h.Sample(100)
 	h.Sample(5)
 	h.Sample(6)
-	h.Sample(7) // evicts 100
+	h.Sample(7)
 
 	_, _, min, max, ok := h.Stats()
 	require.True(t, ok)
@@ -92,8 +88,8 @@ func TestStatsWindowedMinMax(t *testing.T) {
 func TestRecentSum(t *testing.T) {
 	h := NewValueHistory(DefaultHistorySize)
 	for i := 1; i <= 5; i++ {
-		h.Sample(float64(i)) // 1,2,3,4,5
+		h.Sample(float64(i))
 	}
-	assert.Equal(t, float64(5+4+3), h.RecentSum(3)) // 3 most recent
-	assert.Equal(t, float64(15), h.RecentSum(100))  // clamped to available
+	assert.Equal(t, float64(5+4+3), h.RecentSum(3))
+	assert.Equal(t, float64(15), h.RecentSum(100), "k above the sample count clamps to what is available")
 }
