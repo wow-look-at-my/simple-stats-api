@@ -9,9 +9,7 @@ import (
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 )
 
-// gpuProcessReader reads per-process GPU use across every device via NVML,
-// keyed by host PID. Sample timestamps are tracked per device so each call
-// returns only utilization measured since the last one.
+// gpuProcessReader reads per-process GPU use by host PID. lastSeen limits each call to fresh samples.
 type gpuProcessReader struct {
 	devices  []nvml.Device
 	lastSeen []uint64
@@ -21,9 +19,8 @@ func newGPUProcessReader(devices []nvml.Device) *gpuProcessReader {
 	return &gpuProcessReader{devices: devices, lastSeen: make([]uint64, len(devices))}
 }
 
-// ProcessUsage merges compute-process memory with the per-process
-// utilization samples. A device that lacks one of the two calls reports the
-// other; a device that fails both is an error.
+// ProcessUsage merges compute-process memory with per-process utilization.
+// A device that lacks a call reports the other; a device that fails both is an error.
 func (r *gpuProcessReader) ProcessUsage() (map[int]GPUProcessUsage, error) {
 	out := map[int]GPUProcessUsage{}
 	var failed []string

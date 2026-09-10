@@ -37,13 +37,11 @@ func TestVariableMetricToJSON(t *testing.T) {
 	assert.Equal(t, "B", j.Unit)
 	require.NotNil(t, j.RangePossible)
 	require.NotNil(t, j.Percent)
-	assert.Equal(t, float64(50), *j.Percent) // 100/200*100
+	assert.Equal(t, float64(50), *j.Percent)
 
-	// rangeObserved is windowed over retained samples [50,100]
 	assert.Equal(t, float64(50), j.RangeObserved[0])
 	assert.Equal(t, float64(100), j.RangeObserved[1])
 
-	// History excludes the current value
 	require.Equal(t, 1, len(j.History))
 	assert.Equal(t, float64(50), j.History[0])
 
@@ -58,12 +56,10 @@ func TestVariableMetricNoRange(t *testing.T) {
 	j := m.ToJSON()
 	assert.Nil(t, j.RangePossible)
 	assert.Nil(t, j.Percent)
-	assert.Equal(t, "", j.Unit) // count has no unit
+	assert.Equal(t, "", j.Unit)
 }
 
-// TestVariableMetricConcurrentReadWrite exercises concurrent ToJSON reads
-// alongside writes. The stats are computed on read with no read-path mutation,
-// so this is race-free; run with `-race` to verify.
+// TestVariableMetricConcurrentReadWrite needs `-race` to prove anything.
 func TestVariableMetricConcurrentReadWrite(t *testing.T) {
 	m := newVariableMetric("test/m", ValueTypePercent, &Range{0, 100}, DefaultHistorySize)
 
@@ -99,5 +95,5 @@ func TestVariableMetricRecentSum(t *testing.T) {
 	m.UpdateValue(200)
 	m.UpdateValue(300)
 	assert.Equal(t, float64(600), m.RecentSum(10))
-	assert.Equal(t, float64(500), m.RecentSum(2)) // 300+200
+	assert.Equal(t, float64(500), m.RecentSum(2))
 }

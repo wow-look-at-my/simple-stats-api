@@ -1,7 +1,6 @@
 package metrics
 
-// ValueType describes the kind of quantity a metric holds. It drives the
-// human-readable unit (see Unit) and the documented enum in the JSON schema.
+// ValueType describes the kind of quantity a metric holds. It drives Unit and the schema enum.
 type ValueType string
 
 const (
@@ -76,8 +75,7 @@ type Metric interface {
 	ToJSON() MetricJSON
 }
 
-// percentOf maps value into [0,100] across the possible range, or nil if no
-// range is set. Shared by variable and constant metrics.
+// percentOf maps value onto a percentage of the possible range, or nil without a range.
 func percentOf(value float64, rangePossible *Range) *float64 {
 	if rangePossible == nil {
 		return nil

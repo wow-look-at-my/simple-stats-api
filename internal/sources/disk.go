@@ -19,8 +19,7 @@ import (
 
 const sectorSize = 512
 
-// Whole devices only: partitions (sda1, nvme0n1p1) repeat their parent's
-// sectors and would double-count. xvd* is Xen/EC2, mmcblk* is eMMC/SD.
+// Whole devices only: a partition repeats its parent's sectors and would double-count.
 var physicalDiskRegex = regexp.MustCompile(`^(sd[a-z]+|nvme\d+n\d+|vd[a-z]+|xvd[a-z]+|mmcblk\d+)$`)
 
 // DiskSource collects filesystem usage and physical-disk I/O throughput.
@@ -43,7 +42,7 @@ type DiskSource struct {
 	writeTracker rateTracker
 }
 
-// NewDiskSource registers disk metrics. Total capacity is read once up front.
+// NewDiskSource registers disk metrics. Total capacity is read at startup only.
 func NewDiskSource(reg *metrics.Registry, procPath, mountPath string) *DiskSource {
 	interval := reg.Config().Interval.Seconds()
 	s := &DiskSource{
@@ -72,9 +71,7 @@ func NewDiskSource(reg *metrics.Registry, procPath, mountPath string) *DiskSourc
 	s.write1m = reg.NewVariable("disk/io/write_1m", metrics.ValueTypeBytes, nil).
 		WithDescription("Bytes written over the last 60 seconds")
 
-	// Capacity is a constant, so a failed statfs here would freeze a made-up 0
-	// into the response for the process's lifetime. Leave it unregistered
-	// instead: absent says "unknown", 0 says "this filesystem has no capacity".
+	// Capacity is a constant. A failed statfs must leave it absent, never frozen at a made-up value.
 	var stat syscall.Statfs_t
 	if err := syscall.Statfs(mountPath, &stat); err != nil {
 		log.Printf("disk: cannot statfs %s (%v); disk/total will not be reported", mountPath, err)
@@ -124,8 +121,7 @@ func (s *DiskSource) updateIO() error {
 		return err
 	}
 
-	// Bytes over the last minute: sum of recent per-second rates scaled by the
-	// interval, derived from the rate metric's own history.
+	// Bytes over the last minute derive from the rate metric's own history.
 	now := s.clock()
 	if v, ok := s.readTracker.rate(totalRead, now); ok {
 		s.readRate.UpdateValue(v)

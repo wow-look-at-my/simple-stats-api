@@ -128,9 +128,7 @@ func TestWriteJSON(t *testing.T) {
 	assert.Equal(t, 1, resp["a"])
 }
 
-// A NaN or Inf anywhere in the tree cannot be marshaled. Encoding straight to
-// the ResponseWriter would emit a 200 with a body truncated mid-object, so the
-// failure has to surface as a 500 instead.
+// A NaN or Inf value cannot be marshaled. The failure must surface as an error status.
 func TestWriteJSONFailsLoudOnUnencodableValue(t *testing.T) {
 	w := httptest.NewRecorder()
 	writeJSON(w, map[string]float64{"broken": math.NaN()})

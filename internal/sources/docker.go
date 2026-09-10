@@ -12,9 +12,7 @@ import (
 	"time"
 )
 
-// dockerClient talks to the Docker Engine API over a unix socket with the
-// standard library only. The three calls it makes are the whole surface the
-// containers source needs, so an SDK would add a dependency tree for nothing.
+// dockerClient talks to the Docker Engine API over a unix socket with the standard library only.
 type dockerClient struct {
 	http *http.Client
 }
@@ -121,7 +119,7 @@ func (s *dockerStats) blockTotals() (read, write uint64) {
 	return read, write
 }
 
-// dockerTop is `GET /containers/{id}/top`: a header row and one row per process.
+// dockerTop is `GET /containers/{id}/top`: a header row and a row per process.
 type dockerTop struct {
 	Titles    []string   `json:"Titles"`
 	Processes [][]string `json:"Processes"`
@@ -180,9 +178,8 @@ func (c *dockerClient) listRunning(ctx context.Context) ([]dockerContainer, erro
 	return out, err
 }
 
-// stats takes one immediate stats reading. With one-shot the daemon does not
-// wait a full interval to fill precpu_stats, and the source keeps its own
-// previous reading instead.
+// stats takes an immediate reading. The query skips the daemon's precpu_stats
+// wait, so the source keeps its own previous reading instead.
 func (c *dockerClient) stats(ctx context.Context, id string) (dockerStats, error) {
 	var out dockerStats
 	err := c.get(ctx, "/containers/"+id+"/stats", url.Values{"stream": {"false"}, "one-shot": {"true"}}, &out)

@@ -30,9 +30,7 @@ func (a *API) Health(w http.ResponseWriter, r *http.Request) {
 }
 
 // Stats returns all metrics with sampling metadata. The optional `history`
-// query parameter caps the samples in every metric's history array. A
-// client that polls every second wants the current values, not the whole
-// window it already holds, and `history=0` gives it exactly that.
+// query parameter caps every metric's history array, so a poller can skip the window it already holds.
 func (a *API) Stats(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "max-age=1")
 	cfg := a.reg.Config()
@@ -65,14 +63,12 @@ func (a *API) Stats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
-// buildNestedMetrics converts flat paths like "cpu/percent" into nested
-// objects. historyCap < 0 keeps every retained sample.
+// buildNestedMetrics nests flat paths like "cpu/percent". A negative historyCap keeps every sample.
 func buildNestedMetrics(all []metrics.Metric, historyCap int) map[string]interface{} {
 	return buildTree(all).renderData(historyCap).(map[string]interface{})
 }
 
-// schemaURL builds an absolute URL to the schema endpoint, honoring a
-// forwarding proxy's scheme so the link is correct behind TLS.
+// schemaURL builds an absolute schema URL. It honors a forwarding proxy's scheme.
 func schemaURL(r *http.Request) string {
 	scheme := "http"
 	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
@@ -87,10 +83,8 @@ func schemaURL(r *http.Request) string {
 	return scheme + "://" + host + "/api/v1/stats.schema.json"
 }
 
-// writeJSON marshals into a buffer before touching the response. Encoding
-// straight into w would commit a 200 and then truncate the body mid-object if
-// any value failed to marshal (a NaN or Inf metric would do it), handing the
-// client a broken document that still looks successful.
+// writeJSON marshals before it touches the response. A stream encoder would
+// commit a success status and then truncate the body on a NaN or Inf value.
 func writeJSON(w http.ResponseWriter, v interface{}) {
 	body, err := json.Marshal(v)
 	if err != nil {
@@ -103,7 +97,6 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	// A write failure here means the client went away; the status and headers
-	// are already committed, so there's nothing actionable to do.
+	// A write failure means the client went away. The status is already committed.
 	_, _ = w.Write(body)
 }

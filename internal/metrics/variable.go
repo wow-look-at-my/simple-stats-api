@@ -2,9 +2,7 @@ package metrics
 
 import "sync"
 
-// VariableMetric is a metric that changes over time. It is safe for concurrent
-// use: UpdateValue takes the write lock, all reads take the read lock, and no
-// read mutates shared state.
+// VariableMetric changes over time. Safe for concurrent use: every read locks and mutates nothing.
 type VariableMetric struct {
 	path          string
 	valueType     ValueType
@@ -52,8 +50,7 @@ func (m *VariableMetric) UpdateValue(v float64) {
 	m.history.Sample(v)
 }
 
-// RecentSum returns the sum of up to the k most recent samples, used to derive
-// windowed aggregates (e.g. bytes over the last minute) from a rate metric.
+// RecentSum returns the sum of up to the k most recent samples.
 func (m *VariableMetric) RecentSum(k int) float64 {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

@@ -14,8 +14,7 @@ import (
 // virtualIfacePrefixes are interface name prefixes excluded from totals.
 var virtualIfacePrefixes = []string{"veth", "docker", "br-", "virbr", "tun", "tap", "vnet", "bond", "dummy"}
 
-// NetworkSource collects aggregate network throughput from /proc/net/dev,
-// summing physical interfaces (excluding loopback and common virtual ones).
+// NetworkSource sums physical-interface throughput from /proc/net/dev.
 type NetworkSource struct {
 	procPath string
 	rxRate   *metrics.VariableMetric

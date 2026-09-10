@@ -10,9 +10,7 @@ import (
 	"stats-api/internal/metrics"
 )
 
-// A path whose last segment is numeric makes the array element the metric
-// itself. Before this was handled, building the tree indexed past the end of
-// the segment list and panicked, taking down every /stats.json request.
+// A trailing numeric segment makes the array element the metric itself.
 func TestTreeNumericLastSegment(t *testing.T) {
 	reg := metrics.NewRegistry(metrics.DefaultConfig())
 	reg.NewConstant("fans/0", 1200, metrics.ValueTypeCount, nil)
@@ -33,9 +31,7 @@ func TestTreeNumericLastSegment(t *testing.T) {
 	assert.True(t, hasValue, "array-of-metric items should use the metric schema")
 }
 
-// The rendered response must validate against the schema rendered from the same
-// tree: both come from renderData/renderSchema, and the schema closes objects
-// with additionalProperties:false, so any divergence is a client-visible break.
+// The response must validate against the schema rendered from the same tree.
 func TestDataMatchesGeneratedSchema(t *testing.T) {
 	reg := metrics.NewRegistry(metrics.DefaultConfig())
 	reg.NewVariable("cpu/percent", metrics.ValueTypePercent, &metrics.Range{0, 400}).UpdateValue(12.5)
@@ -49,8 +45,7 @@ func TestDataMatchesGeneratedSchema(t *testing.T) {
 	checkAgainstSchema(t, roundTrip(t, tree.renderData(-1)), roundTrip(t, tree.renderSchema()).(map[string]interface{}), "metrics")
 }
 
-// roundTrip marshals and unmarshals so data and schema are both plain JSON
-// values, comparable without caring which Go type produced them.
+// roundTrip turns a Go value into plain JSON values.
 func roundTrip(t *testing.T, v interface{}) interface{} {
 	t.Helper()
 	raw, err := json.Marshal(v)

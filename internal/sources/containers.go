@@ -14,20 +14,18 @@ import (
 	"stats-api/internal/metrics"
 )
 
-// GPUProcessUsage is one process's share of the GPUs, keyed by host PID.
+// GPUProcessUsage is a process's share of the GPUs, keyed by host PID.
 type GPUProcessUsage struct {
-	SMPercent float64 // streaming-multiprocessor utilization, 0..100
+	SMPercent float64 // streaming-multiprocessor utilization percent
 	VRAMBytes uint64
 }
 
-// GPUProcessReader reports per-process GPU use. The NVML-backed GPU sources
-// implement it. Without one, containers get no GPU metrics, and that absence
-// is the honest answer.
+// GPUProcessReader reports per-process GPU use. Without a reader, containers get no GPU metrics.
 type GPUProcessReader interface {
 	ProcessUsage() (map[int]GPUProcessUsage, error)
 }
 
-// containerMetrics is the metric set registered for one running container.
+// containerMetrics is the metric set registered for a running container.
 type containerMetrics struct {
 	id   string
 	name string
@@ -50,9 +48,7 @@ type containerMetrics struct {
 	rd, wr     rateTracker
 }
 
-// ContainersSource registers per-container metrics under containers/<name>/
-// from the Docker Engine API, and docker/containers with the running count.
-// Containers come and go, so the metric set is reconciled on every tick.
+// ContainersSource registers per-container metrics from the Docker Engine API, reconciled on every tick.
 type ContainersSource struct {
 	reg      *metrics.Registry
 	client   *dockerClient
@@ -68,9 +64,8 @@ type ContainersSource struct {
 // DefaultDockerSocket is where the daemon listens on a stock install.
 const DefaultDockerSocket = "/var/run/docker.sock"
 
-// NewContainersSource registers the docker/containers count and prepares the
-// per-container set. It returns an error when the socket is not there, so the
-// caller can leave the whole category out rather than serve an empty one.
+// NewContainersSource registers the docker/containers count. A missing socket is
+// an error, so the caller leaves the whole category out.
 func NewContainersSource(reg *metrics.Registry, socketPath string, cpuCount int, gpu GPUProcessReader) (*ContainersSource, error) {
 	if _, err := os.Stat(socketPath); err != nil {
 		return nil, fmt.Errorf("docker socket %s: %w", socketPath, err)
@@ -141,8 +136,7 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 		}
 	}
 
-	// Sample every container in parallel. The socket is local, so the cost
-	// is the daemon's own cgroup reads, and a tick must not take N times that.
+	// Sample every container in parallel, so a tick does not scale with the container count.
 	var wg sync.WaitGroup
 	errs := make([]error, 0, len(s.byID))
 	var errMu sync.Mutex
@@ -262,7 +256,7 @@ func (s *ContainersSource) sample(ctx context.Context, cm *containerMetrics, now
 			cm.gpuUtil.UpdateValue(sm)
 			cm.gpuVRAM.UpdateValue(float64(vram))
 		} else if cm.gpuUtil != nil {
-			// Its GPU work ended: zero is the true reading now.
+			// Its GPU work ended: an empty reading is the true reading now.
 			cm.gpuUtil.UpdateValue(0)
 			cm.gpuVRAM.UpdateValue(0)
 		}
@@ -271,9 +265,7 @@ func (s *ContainersSource) sample(ctx context.Context, cm *containerMetrics, now
 }
 
 // containerCPUPercent is the docker CLI's formula: the container's share of
-// the system's CPU time over the interval, scaled to online CPUs, so 100 is
-// one full core. The range is 0..hostCores*100, the same convention as the
-// host's cpu/percent. ok is false without a usable delta.
+// system CPU time, scaled to online CPUs, the same convention as the host's cpu/percent.
 func containerCPUPercent(prevCPU, curCPU, prevSystem, curSystem uint64, onlineCPUs, hostCPUs int) (float64, bool) {
 	if curCPU < prevCPU || curSystem <= prevSystem {
 		return 0, false
@@ -289,9 +281,8 @@ func containerCPUPercent(prevCPU, curCPU, prevSystem, curSystem uint64, onlineCP
 	return pct, true
 }
 
-// validSegment reports whether name can be a metric path segment: not empty,
-// no slash, and not all digits, which the response tree would read as an
-// array index.
+// validSegment rejects an empty name, a slash, and an all-digit name, which the
+// response tree would read as an array index.
 func validSegment(name string) bool {
 	if name == "" || strings.Contains(name, "/") {
 		return false
