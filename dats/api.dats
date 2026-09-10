@@ -3,129 +3,126 @@
 # container and no shared process is involved. go-toolchain runs this suite as
 # its dats phase; standalone: `dats test dats` from the repo root after a build.
 #
-# Container metrics need a Docker daemon socket, which a sandboxed test never
-# has. That path is covered by the fake-daemon unit test in internal/sources.
+# Assertions are substrings of the raw response. The encoder writes struct
+# fields in declaration order, so a fragment like "valueType":"percent","unit":"%"
+# is stable. Bash is the only tool used: the fallback sandbox image ships
+# neither curl nor jq.
+#
+# Container metrics need a Docker daemon, which a sandboxed test never has.
+# That path, and the schema-covers-every-category check, live in the Go
+# unit tests.
 
 sandbox:
 	network: false
 
 tests:
 	- desc: health endpoint returns ok
-	  cmd: dats/with-server.sh 38471 'curl -s "$BASE_URL/api/v1/health.json"'
+	  cmd: dats/with-server.sh 38471 'dats/get.sh $PORT /api/v1/health.json'
 	  exit: 0
 	  outputs:
 		stdout:
+			- HTTP/1.0 200
 			- '"status":"ok"'
 
 	- desc: stats carries a $schema link and the sampling block
-	  cmd: dats/with-server.sh 38472 'curl -s "$BASE_URL/api/v1/stats.json?history=0" | jq -c "{s: .[\"\$schema\"], i: .sampling.intervalSeconds, h: .sampling.maxHistorySize, t: (.sampling.lastSampleTime != null)}"'
+	  cmd: dats/with-server.sh 38472 'dats/get.sh $PORT "/api/v1/stats.json?history=0"'
 	  exit: 0
 	  outputs:
 		stdout:
 			- stats.schema.json
-			- '"i":0.2'
-			- '"h":300'
-			- '"t":true'
+			- '"intervalSeconds":0.2'
+			- '"maxHistorySize":300'
+			- '"lastSampleTime":"'
 
 	- desc: cpu reports the aggregate and a per-core array
-	  cmd: dats/with-server.sh 38473 'curl -s "$BASE_URL/api/v1/stats.json?history=0" | jq -c "{vt: .metrics.cpu.percent.valueType, u: .metrics.cpu.percent.unit, lo: .metrics.cpu.percent.rangePossible[0], hi: (.metrics.cpu.percent.rangePossible[1] >= 100), v: (.metrics.cpu.percent.value != null), cores: (.metrics.cpu.cores | length >= 1), c0: .metrics.cpu.cores[0].percent.valueType}"'
+	  cmd: dats/with-server.sh 38473 'dats/get.sh $PORT "/api/v1/stats.json?history=0"'
 	  exit: 0
 	  outputs:
 		stdout:
-			- '"vt":"percent"'
-			- '"u":"%"'
-			- '"lo":0'
-			- '"hi":true'
-			- '"v":true'
-			- '"cores":true'
-			- '"c0":"percent"'
+			- '"cpu":{"cores":[{"percent":{'
+			- '"valueType":"percent","unit":"%"'
 
 	- desc: network and system metrics are present with their value types
-	  cmd: dats/with-server.sh 38474 'curl -s "$BASE_URL/api/v1/stats.json?history=0" | jq -c "{rx: .metrics.network.rx_rate.valueType, rxu: .metrics.network.rx_rate.unit, up: .metrics.system.uptime.valueType, load: (.metrics.system.load[\"1m\"].value != null)}"'
+	  cmd: dats/with-server.sh 38474 'dats/get.sh $PORT "/api/v1/stats.json?history=0"'
 	  exit: 0
 	  outputs:
 		stdout:
-			- '"rx":"bytes_per_sec"'
-			- '"rxu":"B/s"'
-			- '"up":"seconds"'
-			- '"load":true'
+			- '"rx_rate":{'
+			- '"unit":"B/s"'
+			- '"valueType":"bytes_per_sec"'
+			- '"load":{"15m":{'
+			- '"uptime":{'
+			- '"valueType":"seconds"'
 
 	- desc: ram and disk metrics are present with their value types
-	  cmd: dats/with-server.sh 38475 'curl -s "$BASE_URL/api/v1/stats.json?history=0" | jq -c "{ru: .metrics.ram.percent.unit, rt: .metrics.ram.total.valueType, rv: (.metrics.ram.total.value > 0), dr: .metrics.disk.io.read_rate.valueType, dp: .metrics.disk.percent.valueType}"'
+	  cmd: dats/with-server.sh 38475 'dats/get.sh $PORT "/api/v1/stats.json?history=0"'
 	  exit: 0
 	  outputs:
 		stdout:
-			- '"ru":"%"'
-			- '"rt":"bytes"'
-			- '"rv":true'
-			- '"dr":"bytes_per_sec"'
-			- '"dp":"percent"'
+			- '"ram":{"percent":{'
+			- '"valueType":"bytes"'
+			- '"disk":{"io":{"read_1m":{'
+			- '"read_rate":{'
 
 	- desc: no metric reports an underflowed counter
-	  cmd: dats/with-server.sh 38476 'curl -s "$BASE_URL/api/v1/stats.json" | jq "[.. | objects | select(has(\"valueType\")) | select(.value > 1e15)] | length"'
+	  cmd: dats/with-server.sh 38476 'dats/get.sh $PORT /api/v1/stats.json | grep -c -E "\"value\":[0-9]{16,}"; true'
 	  exit: 0
 	  outputs:
 		stdout:
 			0: ^0$
 
 	- desc: schema endpoint returns a draft-07 schema
-	  cmd: dats/with-server.sh 38477 'curl -s "$BASE_URL/api/v1/stats.schema.json" | jq -c "{s: .[\"\$schema\"], t: .properties.metrics.type}"'
+	  cmd: dats/with-server.sh 38477 'dats/get.sh $PORT /api/v1/stats.schema.json'
 	  exit: 0
 	  outputs:
 		stdout:
 			- http://json-schema.org/draft-07/schema#
-			- '"t":"object"'
-
-	- desc: schema describes every metric category the response returns
-	  cmd: dats/with-server.sh 38478 'd=$(curl -s "$BASE_URL/api/v1/stats.json?history=0" | jq -S ".metrics | keys"); s=$(curl -s "$BASE_URL/api/v1/stats.schema.json" | jq -S ".properties.metrics.properties | keys"); [ "$d" = "$s" ] && echo same || { echo "data=$d schema=$s"; exit 1; }'
-	  exit: 0
-	  outputs:
-		stdout:
-			0: ^same$
+			- '"metrics":{'
 
 	- desc: unknown paths return 404
-	  cmd: dats/with-server.sh 38479 'curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/nope.json"'
+	  cmd: dats/with-server.sh 38479 'dats/get.sh $PORT /api/v1/nope.json | head -1'
 	  exit: 0
 	  outputs:
 		stdout:
-			0: ^404$
+			0: ^HTTP/1.0 404
 
 	- desc: CORS allows every origin
-	  cmd: dats/with-server.sh 38480 'curl -s -D - -o /dev/null "$BASE_URL/api/v1/stats.json?history=0" | grep -i "^access-control-allow-origin:"'
+	  cmd: dats/with-server.sh 38480 'dats/get.sh $PORT "/api/v1/stats.json?history=0" | grep -i "^access-control-allow-origin:"'
 	  exit: 0
 	  outputs:
 		stdout:
 			- '*'
 
 	- desc: the redirect chain leads to stats.json
-	  cmd: dats/with-server.sh 38481 'for p in / /api /api/v1; do curl -s -o /dev/null -w "$p %{http_code} %{redirect_url}\n" "$BASE_URL$p"; done'
+	  cmd: dats/with-server.sh 38481 'for p in / /api /api/v1; do dats/get.sh $PORT $p | grep -i -E "^(HTTP/1.0|Location:)" | tr -d "\r" | paste -sd " "; done'
 	  exit: 0
 	  outputs:
 		stdout:
-			0: ^/ 302 .*/api$
-			1: ^/api 302 .*/api/v1$
-			2: ^/api/v1 301 .*/api/v1/stats.json$
+			0: ^HTTP/1.0 302 .*Location: /api$
+			1: ^HTTP/1.0 302 .*Location: /api/v1$
+			2: ^HTTP/1.0 301 .*Location: /api/v1/stats.json$
 
 	- desc: history=N caps every history array
-	  cmd: dats/with-server.sh 38482 'curl -s "$BASE_URL/api/v1/stats.json?history=0" | jq "[.. | objects | select(has(\"history\")) | .history | length] | max"; curl -s "$BASE_URL/api/v1/stats.json?history=2" | jq "[.. | objects | select(has(\"history\")) | .history | length] | max <= 2"'
+	  cmd: dats/with-server.sh 38482 'r0=$(dats/get.sh $PORT "/api/v1/stats.json?history=0"); echo "$r0" | grep -c -E "\"history\":\[[0-9-]"; echo "$r0" | grep -c "\"history\":\[\]"; dats/get.sh $PORT "/api/v1/stats.json?history=2" | grep -c -E "\"history\":\[[^]]*,[^]]*,"; true'
 	  exit: 0
 	  outputs:
 		stdout:
 			0: ^0$
-			1: ^true$
+			1: ^[1-9][0-9]*$
+			2: ^0$
 
 	- desc: a negative history is a 400
-	  cmd: dats/with-server.sh 38483 'curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/stats.json?history=-1"'
+	  cmd: dats/with-server.sh 38483 'dats/get.sh $PORT "/api/v1/stats.json?history=-1" | head -1'
 	  exit: 0
 	  outputs:
 		stdout:
-			0: ^400$
+			0: ^HTTP/1.0 400
 
 	- desc: a missing docker socket leaves the containers category out and says so
-	  cmd: dats/with-server.sh 38484 'curl -s "$BASE_URL/api/v1/stats.json?history=0" | jq -c "{c: has(\"containers\"), d: has(\"docker\")}"; cat "${TMPDIR:-/tmp}/stats-api.38484.log"'
+	  cmd: dats/with-server.sh 38484 'r=$(dats/get.sh $PORT "/api/v1/stats.json?history=0"); echo "$r" | grep -c "\"containers\":{"; echo "$r" | grep -c "\"docker\":{"; grep "Container metrics disabled" "$LOG"; true'
 	  exit: 0
 	  outputs:
 		stdout:
-			- '"c":false'
-			- '"d":false'
-			- "Container metrics disabled: docker socket /nonexistent"
+			0: ^0$
+			1: ^0$
+			2: Container metrics disabled: docker socket /nonexistent

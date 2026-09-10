@@ -1,7 +1,7 @@
-#!/bin/sh
+#!/bin/bash
 # Start the built stats-api on port $1, run the rest of the arguments as one
-# shell command with BASE_URL set, then stop the server. Every test gets its
-# own port, so tests never share a process.
+# shell command with PORT set, then stop the server. Every test gets its own
+# port, so tests never share a process. Bash only: no curl, no jq.
 set -eu
 port=$1
 shift
@@ -11,7 +11,7 @@ PORT="$port" HOST_PROC=/proc DISK_PATH=/ SAMPLE_INTERVAL=0.2 DOCKER_SOCKET=/none
 pid=$!
 trap 'kill $pid 2>/dev/null || true' EXIT
 i=0
-until curl -fs "http://127.0.0.1:$port/api/v1/health.json" >/dev/null 2>&1; do
+until dats/get.sh "$port" /api/v1/health.json 2>/dev/null | grep -q '"status":"ok"'; do
 	i=$((i + 1))
 	if [ "$i" -gt 100 ]; then
 		echo "stats-api did not come up on $port:" >&2
@@ -22,4 +22,4 @@ until curl -fs "http://127.0.0.1:$port/api/v1/health.json" >/dev/null 2>&1; do
 done
 # Rates need a second tick.
 sleep 0.5
-BASE_URL="http://127.0.0.1:$port" sh -c "$*"
+PORT="$port" LOG="$log" bash -c "$*"
