@@ -23,3 +23,5 @@ jobs:
       - uses: wow-look-at-my/go-toolchain@master
         with:
           cgo: true
+          # cgo type-checks go-nvml from a cold cache in minutes, not seconds.
+          timeout: 20
