@@ -86,8 +86,7 @@ func TestRegistryRejectsMalformedPath(t *testing.T) {
 }
 
 func TestRegistryAcceptsSharedPrefixSegment(t *testing.T) {
-	// "ram/total" and "ram/swap_total" share a segment but neither nests under
-	// the other, so both are fine.
+	// A shared segment without nesting is fine.
 	r := NewRegistry(DefaultConfig())
 	r.NewConstant("ram/total", 1, ValueTypeBytes, nil)
 	assert.NotPanics(t, func() { r.NewConstant("ram/swap_total", 2, ValueTypeBytes, nil) })

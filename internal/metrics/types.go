@@ -1,7 +1,6 @@
 package metrics
 
-// ValueType describes the kind of quantity a metric holds. It drives the
-// human-readable unit (see Unit) and the documented enum in the JSON schema.
+// ValueType describes the kind of quantity a metric holds. It drives Unit and the schema enum.
 type ValueType string
 
 const (

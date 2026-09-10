@@ -9,8 +9,7 @@ import (
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 )
 
-// gpuProcessReader reads per-process GPU use across every device, keyed by host
-// PID. lastSeen keeps each call to utilization measured since the previous call.
+// gpuProcessReader reads per-process GPU use by host PID. lastSeen limits each call to fresh samples.
 type gpuProcessReader struct {
 	devices  []nvml.Device
 	lastSeen []uint64

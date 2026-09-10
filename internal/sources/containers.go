@@ -48,9 +48,7 @@ type containerMetrics struct {
 	rd, wr     rateTracker
 }
 
-// ContainersSource registers per-container metrics under containers/<name>/
-// from the Docker Engine API, and docker/containers with the running count.
-// Containers come and go, so the metric set is reconciled on every tick.
+// ContainersSource registers per-container metrics from the Docker Engine API, reconciled on every tick.
 type ContainersSource struct {
 	reg      *metrics.Registry
 	client   *dockerClient

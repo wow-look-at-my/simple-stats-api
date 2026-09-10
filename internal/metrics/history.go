@@ -5,9 +5,7 @@ import "math"
 // DefaultHistorySize is the sample count retained when no size is given.
 const DefaultHistorySize = 300
 
-// ValueHistory is a fixed-capacity ring buffer of recent samples. Not safe for
-// concurrent use: VariableMetric provides the locking. Stats are computed on
-// read, never cached, so reads mutate nothing and never race each other.
+// ValueHistory is a ring buffer of recent samples. Not safe for concurrent use. Stats compute on read, never cached.
 type ValueHistory struct {
 	buf  []float64
 	size int
@@ -33,14 +31,12 @@ func (h *ValueHistory) Sample(v float64) {
 	}
 }
 
-// idxFromNewest returns the buffer index of the k-th newest sample, where the
-// most recent sample is at k = 0. Caller must ensure k < h.n.
+// idxFromNewest returns the buffer index of the k-th newest sample. Caller must ensure k < h.n.
 func (h *ValueHistory) idxFromNewest(k int) int {
 	return ((h.head-1-k)%h.size + h.size) % h.size
 }
 
-// History returns retained samples newest-first, without the current value,
-// which callers expose separately as `value`.
+// History returns retained samples from newest to oldest, without the current value.
 func (h *ValueHistory) History() []float64 {
 	if h.n <= 1 {
 		return []float64{}
@@ -52,8 +48,7 @@ func (h *ValueHistory) History() []float64 {
 	return out
 }
 
-// RecentSum returns the sum of up to the k most recent samples, including the
-// current value. Windowed aggregates derive from it without a separate buffer.
+// RecentSum returns the sum of up to the k most recent samples, including the current value.
 func (h *ValueHistory) RecentSum(k int) float64 {
 	if k > h.n {
 		k = h.n

@@ -2,9 +2,7 @@ package metrics
 
 import "sync"
 
-// VariableMetric is a metric that changes over time. It is safe for concurrent
-// use: UpdateValue takes the write lock, all reads take the read lock, and no
-// read mutates shared state.
+// VariableMetric changes over time. Safe for concurrent use: every read locks and mutates nothing.
 type VariableMetric struct {
 	path          string
 	valueType     ValueType

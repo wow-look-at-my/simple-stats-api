@@ -28,7 +28,7 @@ func newObjectNode() *treeNode {
 }
 
 // buildTree groups metrics by path. The data response and the schema both
-// render from it, so the two cannot drift.
+// render from it, so they cannot drift.
 func buildTree(all []metrics.Metric) *treeNode {
 	root := newObjectNode()
 	for _, m := range all {

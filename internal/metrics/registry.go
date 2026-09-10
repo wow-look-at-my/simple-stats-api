@@ -19,9 +19,7 @@ func DefaultConfig() Config {
 	return Config{Interval: time.Second, HistorySize: DefaultHistorySize}
 }
 
-// Registry holds all registered metrics for one server instance. There is no
-// global registry: the owner constructs one with NewRegistry and injects it
-// into sources and handlers, which keeps instances and tests isolated.
+// Registry holds the metrics of a server instance. No global exists: the owner injects it, so tests stay isolated.
 type Registry struct {
 	cfg Config
 

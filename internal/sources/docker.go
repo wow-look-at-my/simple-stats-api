@@ -12,8 +12,7 @@ import (
 	"time"
 )
 
-// dockerClient talks to the Docker Engine API over a unix socket with the
-// standard library only. An SDK would add a dependency tree for nothing.
+// dockerClient talks to the Docker Engine API over a unix socket with the standard library only.
 type dockerClient struct {
 	http *http.Client
 }
