@@ -120,12 +120,16 @@ All origins, methods, and headers are allowed.
 | `gpu/{n}/temperature` | celsius | GPU temperature |
 | `gpu/{n}/fan_speed` | percent | GPU fan speed |
 | `docker/containers` | count | Running containers reported by the Docker daemon |
+| `docker/disk/used` | bytes | Used space on the filesystem at `DOCKER_ROOT_PATH` (total minus free) |
+| `docker/disk/total` | bytes | Capacity of the filesystem at `DOCKER_ROOT_PATH` |
+| `docker/disk/percent` | percent | Usage percentage of the filesystem at `DOCKER_ROOT_PATH` |
 | `containers/{name}/cpu/percent` | percent | Container CPU usage across all host cores (0..cores*100) |
 | `containers/{name}/ram/used` | bytes | Container memory in use, excluding page cache |
 | `containers/{name}/ram/percent` | percent | Container memory as a share of its limit |
 | `containers/{name}/pids` | count | Processes in the container |
 | `containers/{name}/network/{rx_rate,tx_rate}` | bytes_per_sec | Container network throughput |
 | `containers/{name}/disk/io/{read_rate,write_rate}` | bytes_per_sec | Container block device throughput |
+| `containers/{name}/disk/used` | bytes | Container writable-layer size (`SizeRw`), refreshed every `CONTAINER_DISK_INTERVAL` |
 | `containers/{name}/gpu/utilization` | percent | GPU utilization of the container's processes |
 | `containers/{name}/gpu/vram` | bytes | GPU memory held by the container's processes |
 | `self/heap_alloc` | bytes | Live heap memory in use |
@@ -135,6 +139,9 @@ All origins, methods, and headers are allowed.
 GPU metrics show only when `nvidia-smi` reports NVIDIA GPUs at startup. Disk and network metrics require Linux. Numeric path segments (`cpu/cores/0`, `gpu/0`) become JSON arrays.
 
 Container metrics come from the Docker Engine API over `DOCKER_SOCKET`. The category is absent when the socket is not there. A container's metrics show while it runs and go away when it stops. Per-container GPU figures come from `nvidia-smi`. A container gets them only when `nvidia-smi` attributes GPU work to its processes. A container whose name is all digits is skipped and logged, because the response tree reads a numeric segment as an array index.
+
+`containers/{name}/disk/used` appears after the first size refresh, and only for a container the daemon reports a `SizeRw` for. `docker/disk/*` is absent unless `DOCKER_ROOT_PATH` is set and readable.
+
 `GET /api/v1/stats.json?history=N` caps every metric's `history` array at N samples. A client that polls every second uses `history=0` for the current values alone.
 
 A metric the host cannot report is **left out** of the response rather than sent as
@@ -200,6 +207,7 @@ The container uses a multi-stage build:
 | `/proc` | `/host/proc` | System metrics (read-only) |
 | `/mnt/user` | `/host/mnt/user` | Disk stats (read-only) |
 | `/var/run/docker.sock` | `/var/run/docker.sock` | Per-container metrics (read-only) |
+| `/var/lib/docker` | `/host/var/lib/docker` | Docker data root disk stats (read-only) |
 
 ### Resource Limits
 
@@ -232,11 +240,12 @@ GPU metrics are not collected.
 | `HOST_PROC` | `/proc` (compose sets `/host/proc`) | Path to mounted `/proc` |
 | `DISK_PATH` | `/host/mnt/user` (falls back to `/mnt/user`) | Filesystem to report usage for |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Docker daemon socket for per-container metrics |
+| `DOCKER_ROOT_PATH` | unset (compose sets `/host/var/lib/docker`) | Docker data root to report `docker/disk/*` for |
+| `CONTAINER_DISK_INTERVAL` | `15` | Seconds between container size refreshes (accepts fractions) |
 | `SAMPLE_INTERVAL` | `1` | Seconds between sample ticks (accepts fractions) |
 | `HISTORY_SIZE` | `300` | Samples retained per metric |
 
-`SAMPLE_INTERVAL` and `HISTORY_SIZE` must be positive numbers; a set-but-unusable
-value stops startup rather than silently reverting to the default.
+`SAMPLE_INTERVAL`, `HISTORY_SIZE` and `CONTAINER_DISK_INTERVAL` must be positive numbers. A set-but-unusable value stops startup rather than silently reverting to the default.
 
 ## CI/CD
 

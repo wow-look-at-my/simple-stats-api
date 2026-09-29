@@ -17,9 +17,16 @@ type dockerClient struct {
 	http *http.Client
 }
 
+// Request timeouts. A size listing walks every container's writable layer, so
+// it gets a much longer bound than the per-tick calls.
+const (
+	dockerTimeout     = 5 * time.Second
+	dockerSizeTimeout = 2 * time.Minute
+)
+
 // newDockerClient dials socketPath for every request. The host part of each
 // URL is a placeholder the transport ignores.
-func newDockerClient(socketPath string) *dockerClient {
+func newDockerClient(socketPath string, timeout time.Duration) *dockerClient {
 	return &dockerClient{http: &http.Client{
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -27,15 +34,17 @@ func newDockerClient(socketPath string) *dockerClient {
 				return d.DialContext(ctx, "unix", socketPath)
 			},
 		},
-		Timeout: 5 * time.Second,
+		Timeout: timeout,
 	}}
 }
 
 // dockerContainer is the subset of `GET /containers/json` the source reads.
+// SizeRw is present only when the request asks for sizes.
 type dockerContainer struct {
-	ID    string   `json:"Id"`
-	Names []string `json:"Names"`
-	State string   `json:"State"`
+	ID     string   `json:"Id"`
+	Names  []string `json:"Names"`
+	State  string   `json:"State"`
+	SizeRw *int64   `json:"SizeRw,omitempty"`
 }
 
 // name returns the container's primary name without the leading slash.
@@ -176,6 +185,27 @@ func (c *dockerClient) listRunning(ctx context.Context) ([]dockerContainer, erro
 	var out []dockerContainer
 	err := c.get(ctx, "/containers/json", nil, &out)
 	return out, err
+}
+
+// writableSizes lists the running containers with their writable-layer size
+// in bytes, keyed by ID.
+func (c *dockerClient) writableSizes(ctx context.Context) (map[string]int64, error) {
+	var out []dockerContainer
+	if err := c.get(ctx, "/containers/json", url.Values{"size": {"true"}}, &out); err != nil {
+		return nil, err
+	}
+	return sizesByID(out), nil
+}
+
+// sizesByID leaves out a container without a usable SizeRw.
+func sizesByID(list []dockerContainer) map[string]int64 {
+	out := make(map[string]int64, len(list))
+	for _, c := range list {
+		if c.SizeRw != nil && *c.SizeRw >= 0 {
+			out[c.ID] = *c.SizeRw
+		}
+	}
+	return out
 }
 
 // stats takes an immediate reading. The query skips the daemon's precpu_stats
