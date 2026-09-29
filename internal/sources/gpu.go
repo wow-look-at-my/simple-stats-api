@@ -1,132 +1,208 @@
-//go:build gpu
-
 package sources
 
 import (
 	"context"
+	"encoding/csv"
+	"errors"
 	"fmt"
 	"log"
+	"os/exec"
+	"strconv"
 	"strings"
+	"time"
 
-	"github.com/NVIDIA/go-nvml/pkg/nvml"
 	"stats-api/internal/metrics"
 )
 
-// GPUSource collects metrics for a single NVIDIA GPU via NVML.
-type GPUSource struct {
-	index       int
-	device      nvml.Device
-	utilization *metrics.VariableMetric
-	vram        *metrics.VariableMetric
-	temperature *metrics.VariableMetric
-	fanSpeed    *metrics.VariableMetric
+// GPU readings come from nvidia-smi, so the binary needs no cgo and no build tag.
+
+const smiTimeout = 5 * time.Second
+
+// smiRunner runs nvidia-smi with args and returns its stdout.
+type smiRunner func(ctx context.Context, args ...string) ([]byte, error)
+
+func execSMI(ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, smiTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "nvidia-smi", args...).Output()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return out, fmt.Errorf("nvidia-smi %s: %w: %s", args[0], err, strings.TrimSpace(string(exitErr.Stderr)))
+	}
+	return out, err
 }
 
-// NewGPUSource registers metrics under gpu/{index}/. Each reading is probed here
-// and registered only when the device supports it: an absent metric says "not measurable".
-func NewGPUSource(reg *metrics.Registry, index int, device nvml.Device, totalVRAM uint64) *GPUSource {
-	prefix := fmt.Sprintf("gpu/%d", index)
-	s := &GPUSource{index: index, device: device}
+// The field order here is the column order parseGPUQuery reads.
+var gpuQueryArgs = []string{
+	"--query-gpu=index,memory.total,utilization.gpu,memory.used,temperature.gpu,fan.speed",
+	"--format=csv,noheader,nounits",
+}
 
-	if _, ret := device.GetUtilizationRates(); ret == nvml.SUCCESS {
-		s.utilization = reg.NewVariable(prefix+"/utilization", metrics.ValueTypePercent, &metrics.Range{0, 100}).
-			WithDescription("GPU core utilization")
-	} else {
-		log.Printf("GPU %d: utilization unavailable (%s)", index, nvml.ErrorString(ret))
-	}
-	if _, ret := device.GetMemoryInfo(); ret == nvml.SUCCESS {
-		s.vram = reg.NewVariable(prefix+"/vram", metrics.ValueTypeBytes, &metrics.Range{0, float64(totalVRAM)}).
-			WithDescription("GPU VRAM in use")
-	} else {
-		log.Printf("GPU %d: VRAM usage unavailable (%s)", index, nvml.ErrorString(ret))
-	}
-	if _, ret := device.GetTemperature(nvml.TEMPERATURE_GPU); ret == nvml.SUCCESS {
-		s.temperature = reg.NewVariable(prefix+"/temperature", metrics.ValueTypeCelsius, &metrics.Range{0, 100}).
-			WithDescription("GPU core temperature")
-	} else {
-		log.Printf("GPU %d: temperature unavailable (%s)", index, nvml.ErrorString(ret))
-	}
-	if _, ret := device.GetFanSpeed(); ret == nvml.SUCCESS {
-		s.fanSpeed = reg.NewVariable(prefix+"/fan_speed", metrics.ValueTypePercent, &metrics.Range{0, 100}).
-			WithDescription("GPU fan speed")
-	} else {
-		log.Printf("GPU %d: fan speed unavailable (%s)", index, nvml.ErrorString(ret))
-	}
+const mib = 1024 * 1024
 
+// gpuReading holds one device's row. A nil field is a value the device does not report.
+type gpuReading struct {
+	index                              int
+	totalVRAM, utilization, vram, temp *float64
+	fanSpeed                           *float64
+}
+
+// csvRows reads nvidia-smi CSV output, which puts a space after each comma.
+func csvRows(out []byte) ([][]string, error) {
+	r := csv.NewReader(strings.NewReader(string(out)))
+	r.TrimLeadingSpace = true
+	r.FieldsPerRecord = -1
+	return r.ReadAll()
+}
+
+// smiValue parses one field. nvidia-smi writes "[N/A]" or "[Not Supported]" for a missing value.
+func smiValue(field string) *float64 {
+	v, err := strconv.ParseFloat(strings.TrimSpace(field), 64)
+	if err != nil {
+		return nil
+	}
+	return &v
+}
+
+func scaled(v *float64, factor float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	s := *v * factor
+	return &s
+}
+
+func parseGPUQuery(out []byte) ([]gpuReading, error) {
+	rows, err := csvRows(out)
+	if err != nil {
+		return nil, fmt.Errorf("parse gpu query: %w", err)
+	}
+	readings := make([]gpuReading, 0, len(rows))
+	for _, row := range rows {
+		if len(row) != 6 {
+			return nil, fmt.Errorf("parse gpu query: want 6 fields, got %d in %q", len(row), strings.Join(row, ","))
+		}
+		idx, err := strconv.Atoi(row[0])
+		if err != nil {
+			return nil, fmt.Errorf("parse gpu query: bad index %q", row[0])
+		}
+		readings = append(readings, gpuReading{
+			index:       idx,
+			totalVRAM:   scaled(smiValue(row[1]), mib),
+			utilization: smiValue(row[2]),
+			vram:        scaled(smiValue(row[3]), mib),
+			temp:        smiValue(row[4]),
+			fanSpeed:    smiValue(row[5]),
+		})
+	}
+	return readings, nil
+}
+
+// gpuMetric pairs a registered metric with the reading field that feeds it.
+type gpuMetric struct {
+	name   string
+	metric *metrics.VariableMetric
+	get    func(gpuReading) *float64
+}
+
+// GPUSource collects metrics for every NVIDIA GPU with one nvidia-smi query per tick.
+type GPUSource struct {
+	smi     smiRunner
+	devices map[int][]gpuMetric
+}
+
+// newGPUSource registers metrics under gpu/{index}/ for each field the first reading holds.
+// An absent metric says "not measurable".
+func newGPUSource(reg *metrics.Registry, smi smiRunner, first []gpuReading) *GPUSource {
+	s := &GPUSource{smi: smi, devices: map[int][]gpuMetric{}}
+	for _, g := range first {
+		var vramRange *metrics.Range
+		if g.totalVRAM != nil {
+			vramRange = &metrics.Range{0, *g.totalVRAM}
+		}
+		specs := []struct {
+			name, desc string
+			vt         metrics.ValueType
+			rng        *metrics.Range
+			get        func(gpuReading) *float64
+		}{
+			{"utilization", "GPU core utilization", metrics.ValueTypePercent, &metrics.Range{0, 100}, func(r gpuReading) *float64 { return r.utilization }},
+			{"vram", "GPU VRAM in use", metrics.ValueTypeBytes, vramRange, func(r gpuReading) *float64 { return r.vram }},
+			{"temperature", "GPU core temperature", metrics.ValueTypeCelsius, &metrics.Range{0, 100}, func(r gpuReading) *float64 { return r.temp }},
+			{"fan_speed", "GPU fan speed", metrics.ValueTypePercent, &metrics.Range{0, 100}, func(r gpuReading) *float64 { return r.fanSpeed }},
+		}
+		for _, sp := range specs {
+			if sp.get(g) == nil {
+				log.Printf("GPU %d: %s unavailable", g.index, sp.name)
+				continue
+			}
+			m := reg.NewVariable(fmt.Sprintf("gpu/%d/%s", g.index, sp.name), sp.vt, sp.rng).WithDescription(sp.desc)
+			s.devices[g.index] = append(s.devices[g.index], gpuMetric{name: sp.name, metric: m, get: sp.get})
+		}
+	}
 	return s
 }
 
 func (s *GPUSource) Update(ctx context.Context) error {
+	out, err := s.smi(ctx, gpuQueryArgs...)
+	if err != nil {
+		return fmt.Errorf("gpu: %w", err)
+	}
+	readings, err := parseGPUQuery(out)
+	if err != nil {
+		return fmt.Errorf("gpu: %w", err)
+	}
+	seen := map[int]bool{}
 	var failed []string
-
-	if s.utilization != nil {
-		if util, ret := s.device.GetUtilizationRates(); ret == nvml.SUCCESS {
-			s.utilization.UpdateValue(float64(util.Gpu))
-		} else {
-			failed = append(failed, "utilization: "+nvml.ErrorString(ret))
+	for _, g := range readings {
+		seen[g.index] = true
+		for _, m := range s.devices[g.index] {
+			if v := m.get(g); v != nil {
+				m.metric.UpdateValue(*v)
+			} else {
+				failed = append(failed, fmt.Sprintf("gpu %d %s: not reported", g.index, m.name))
+			}
 		}
 	}
-	if s.vram != nil {
-		if mem, ret := s.device.GetMemoryInfo(); ret == nvml.SUCCESS {
-			s.vram.UpdateValue(float64(mem.Used))
-		} else {
-			failed = append(failed, "vram: "+nvml.ErrorString(ret))
+	for idx := range s.devices {
+		if !seen[idx] {
+			failed = append(failed, fmt.Sprintf("gpu %d: missing from nvidia-smi output", idx))
 		}
 	}
-	if s.temperature != nil {
-		if temp, ret := s.device.GetTemperature(nvml.TEMPERATURE_GPU); ret == nvml.SUCCESS {
-			s.temperature.UpdateValue(float64(temp))
-		} else {
-			failed = append(failed, "temperature: "+nvml.ErrorString(ret))
-		}
-	}
-	if s.fanSpeed != nil {
-		if fan, ret := s.device.GetFanSpeed(); ret == nvml.SUCCESS {
-			s.fanSpeed.UpdateValue(float64(fan))
-		} else {
-			failed = append(failed, "fan_speed: "+nvml.ErrorString(ret))
-		}
-	}
-
 	if len(failed) > 0 {
-		return fmt.Errorf("gpu %d: %s", s.index, strings.Join(failed, "; "))
+		return fmt.Errorf("gpu: %s", strings.Join(failed, "; "))
 	}
 	return nil
 }
 
 func (s *GPUSource) Close() error { return nil }
 
-// InitGPUSources registers a source per detected GPU. It returns an NVML cleanup
-// and a per-process usage reader, nil without a GPU. A missing GPU is not an error.
+// InitGPUSources registers the GPU source and returns a per-process usage reader and its cleanup.
+// Without nvidia-smi or a GPU the reader is nil. A missing GPU is not an error.
 func InitGPUSources(reg *metrics.Registry, manager *Manager) (cleanup func(), procs GPUProcessReader, err error) {
-	if ret := nvml.Init(); ret != nvml.SUCCESS {
-		log.Printf("NVML not available: %v", nvml.ErrorString(ret))
+	return initGPUSources(context.Background(), reg, manager, execSMI, startPmon)
+}
+
+func initGPUSources(ctx context.Context, reg *metrics.Registry, manager *Manager, smi smiRunner, pmon pmonStarter) (func(), GPUProcessReader, error) {
+	out, err := smi(ctx, gpuQueryArgs...)
+	if err != nil {
+		log.Printf("GPU metrics disabled: %v", err)
 		return func() {}, nil, nil
 	}
-
-	count, ret := nvml.DeviceGetCount()
-	if ret != nvml.SUCCESS {
-		nvml.Shutdown()
+	readings, err := parseGPUQuery(out)
+	if err != nil {
+		log.Printf("GPU metrics disabled: %v", err)
 		return func() {}, nil, nil
 	}
-
-	var devices []nvml.Device
-	for i := 0; i < count; i++ {
-		device, ret := nvml.DeviceGetHandleByIndex(i)
-		if ret != nvml.SUCCESS {
-			continue
-		}
-		mem, ret := device.GetMemoryInfo()
-		if ret != nvml.SUCCESS {
-			continue
-		}
-		manager.Register(NewGPUSource(reg, i, device, mem.Total))
-		devices = append(devices, device)
-		log.Printf("Registered GPU %d with %d MiB VRAM", i, mem.Total/1024/1024)
+	if len(readings) == 0 {
+		log.Printf("GPU metrics disabled: nvidia-smi reports no GPUs")
+		return func() {}, nil, nil
 	}
+	manager.Register(newGPUSource(reg, smi, readings))
+	log.Printf("Registered %d GPU(s)", len(readings))
 
-	if len(devices) == 0 {
-		return func() { nvml.Shutdown() }, nil, nil
-	}
-	return func() { nvml.Shutdown() }, newGPUProcessReader(devices), nil
+	pctx, cancel := context.WithCancel(ctx)
+	r := newGPUProcessReader(smi)
+	go r.follow(pctx, pmon)
+	return cancel, r, nil
 }

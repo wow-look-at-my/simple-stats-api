@@ -14,12 +14,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-    env:
-      # go-nvml is cgo-only, so the gpu-tagged files type-check only with cgo on for vet as well as the build.
-      CGO_ENABLED: "1"
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: wow-look-at-my/go-toolchain@master
-        with:
-          cgo: true
