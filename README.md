@@ -130,14 +130,9 @@ All origins, methods, and headers are allowed.
 | `self/sys` | bytes | Total memory obtained from the OS |
 | `self/goroutines` | count | Number of running goroutines |
 
-GPU metrics are only present when `nvidia-smi` reports NVIDIA GPUs at startup, and disk/network
-metrics require Linux. Numeric path segments (`cpu/cores/0`, `gpu/0`) become JSON arrays.
+GPU metrics show only when `nvidia-smi` reports NVIDIA GPUs at startup. Disk and network metrics require Linux. Numeric path segments (`cpu/cores/0`, `gpu/0`) become JSON arrays.
 
-Container metrics come from the Docker Engine API over `DOCKER_SOCKET`. The category is
-absent when the socket is not there. A container's metrics appear while it runs and are
-removed when it stops. Per-container GPU figures need `nvidia-smi` and appear only for a container
-whose processes `nvidia-smi` attributes GPU work to. A container whose name is all digits is skipped
-with a log line, because the response tree reads a numeric segment as an array index.
+Container metrics come from the Docker Engine API over `DOCKER_SOCKET`. The category is absent when the socket is not there. A container's metrics show while it runs and go away when it stops. Per-container GPU figures come from `nvidia-smi`. A container gets them only when `nvidia-smi` attributes GPU work to its processes. A container whose name is all digits is skipped and logged, because the response tree reads a numeric segment as an array index.
 
 `GET /api/v1/stats.json?history=N` caps every metric's `history` array at N samples. A client
 that polls every second uses `history=0` for the current values alone.

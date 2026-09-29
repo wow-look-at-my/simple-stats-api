@@ -63,12 +63,8 @@ tests/                    # BATS integration tests
   through `sources/rate.go`, which drops (and logs) a backwards reading instead of underflowing the uint64 delta.
 - **Unique, non-nesting paths**: the registry panics at registration if a path repeats or nests under another (`disk/io` under `disk/io/read_rate`).
   The response is a tree keyed by path segments, so a collision would silently drop one metric.
-- **Unknown is not zero**: a reading the host cannot provide (unreadable meminfo, failed statfs, a GPU field `nvidia-smi` reports as `[N/A]`) is left unregistered
-  and its `Update` returns an error. Nothing invents a `0`.
-- **Dynamic metric sets**: containers come and go. `containers.go` registers a container's metrics when it first appears. It calls
-  `Registry.RemovePrefix` when the container stops or the daemon stops answering, because a stale last value reads as a live reading. The container
-  NAME is the path segment, so an all-digit name is skipped (the tree reads a numeric segment as an array index). Per-container GPU use comes from
-  `GPUProcessReader` (nvidia-smi process lists mapped through `docker top` host PIDs). It is registered only once work is attributed.
+- **Unknown is not zero**: a value the host cannot give stays unregistered, and its `Update` returns an error. Examples: unreadable meminfo, a failed statfs, a GPU field that `nvidia-smi` reports as `[N/A]`. Nothing invents a `0`.
+- **Dynamic metric sets**: containers come and go. `containers.go` registers a container's metrics when it first appears. It calls `Registry.RemovePrefix` when the container stops or the daemon stops answering, because a stale last value reads as a live reading. The container NAME is the path segment, so an all-digit name is skipped (the tree reads a numeric segment as an array index). Per-container GPU use comes from `GPUProcessReader`, which maps `nvidia-smi` process lists through `docker top` host PIDs. A container gets GPU metrics only when `nvidia-smi` attributes work to it.
 - **`?history=N`** caps every history array in the response. Pollers use `history=0`.
 - **Optional GPU / OS portability**: GPU metrics register only when `nvidia-smi` answers at startup. `disk.go` is `//go:build linux`, with a stub for other targets.
 
