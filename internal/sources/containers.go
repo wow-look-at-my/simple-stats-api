@@ -40,6 +40,7 @@ type containerMetrics struct {
 	writeRate *metrics.VariableMetric
 	gpuUtil   *metrics.VariableMetric // nil until a GPU reader attributes work to it
 	gpuVRAM   *metrics.VariableMetric
+	diskUsed  *metrics.VariableMetric // nil until a size refresh reports its SizeRw
 
 	prevCPU    uint64
 	prevSystem uint64
@@ -59,25 +60,49 @@ type ContainersSource struct {
 
 	running *metrics.VariableMetric
 	byID    map[string]*containerMetrics
+
+	// Writable-layer sizes refresh in the background every diskInterval, so a slow layer walk never holds up a tick.
+	sizeClient   *dockerClient
+	diskInterval time.Duration
+	spawn        func(func())
+	sizeMu       sync.Mutex
+	sizeBusy     bool
+	sizeStarted  time.Time
+	sizeDone     *sizeRefresh
+}
+
+// sizeRefresh is one finished size listing, not yet applied.
+type sizeRefresh struct {
+	sizes map[string]int64
+	err   error
 }
 
 // DefaultDockerSocket is where the daemon listens on a stock install.
 const DefaultDockerSocket = "/var/run/docker.sock"
 
+// DefaultContainerDiskInterval is how often writable-layer sizes refresh.
+const DefaultContainerDiskInterval = 15 * time.Second
+
 // NewContainersSource registers the docker/containers count. A missing socket is
 // an error, so the caller leaves the whole category out.
-func NewContainersSource(reg *metrics.Registry, socketPath string, cpuCount int, gpu GPUProcessReader) (*ContainersSource, error) {
+func NewContainersSource(reg *metrics.Registry, socketPath string, cpuCount int, gpu GPUProcessReader, diskInterval time.Duration) (*ContainersSource, error) {
 	if _, err := os.Stat(socketPath); err != nil {
 		return nil, fmt.Errorf("docker socket %s: %w", socketPath, err)
 	}
+	if diskInterval <= 0 {
+		return nil, fmt.Errorf("container disk interval must be positive, got %s", diskInterval)
+	}
 	s := &ContainersSource{
-		reg:      reg,
-		client:   newDockerClient(socketPath),
-		gpu:      gpu,
-		cpuCount: cpuCount,
-		interval: reg.Config().Interval.Seconds(),
-		clock:    time.Now,
-		byID:     map[string]*containerMetrics{},
+		reg:          reg,
+		client:       newDockerClient(socketPath, dockerTimeout),
+		gpu:          gpu,
+		cpuCount:     cpuCount,
+		interval:     reg.Config().Interval.Seconds(),
+		clock:        time.Now,
+		byID:         map[string]*containerMetrics{},
+		sizeClient:   newDockerClient(socketPath, dockerSizeTimeout),
+		diskInterval: diskInterval,
+		spawn:        func(f func()) { go f() },
 	}
 	s.running = reg.NewVariable("docker/containers", metrics.ValueTypeCount, nil).
 		WithDescription("Running containers reported by the Docker daemon")
@@ -96,6 +121,9 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 		}
 		s.reg.RemovePrefix("docker/containers")
 		s.running = nil
+		s.sizeMu.Lock()
+		s.sizeDone, s.sizeStarted = nil, time.Time{}
+		s.sizeMu.Unlock()
 		return fmt.Errorf("docker: list containers: %w", err)
 	}
 	if s.running == nil {
@@ -126,6 +154,10 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 	}
 	s.running.UpdateValue(float64(len(s.byID)))
 
+	now := s.clock()
+	sizeErr := s.applySizes()
+	s.startSizeRefresh(ctx, now)
+
 	var gpuByPID map[int]GPUProcessUsage
 	if s.gpu != nil {
 		m, err := s.gpu.ProcessUsage()
@@ -138,9 +170,11 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 
 	// Sample every container in parallel, so a tick does not scale with the container count.
 	var wg sync.WaitGroup
-	errs := make([]error, 0, len(s.byID))
+	errs := make([]error, 0, len(s.byID)+1)
+	if sizeErr != nil {
+		errs = append(errs, sizeErr)
+	}
 	var errMu sync.Mutex
-	now := s.clock()
 	for _, cm := range s.byID {
 		wg.Add(1)
 		go func(cm *containerMetrics) {
@@ -162,6 +196,56 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 		return fmt.Errorf("docker: %s", strings.Join(msgs, "; "))
 	}
 	return nil
+}
+
+// applySizes feeds the latest finished size refresh, once. A container the
+// refresh did not size loses its metric, because its last size would read as live.
+func (s *ContainersSource) applySizes() error {
+	s.sizeMu.Lock()
+	r := s.sizeDone
+	s.sizeDone = nil
+	s.sizeMu.Unlock()
+	if r == nil {
+		return nil
+	}
+	for _, cm := range s.byID {
+		size, ok := r.sizes[cm.id]
+		if r.err == nil && ok {
+			if cm.diskUsed == nil {
+				cm.diskUsed = s.reg.NewVariable("containers/"+cm.name+"/disk/used", metrics.ValueTypeBytes, nil).
+					WithDescription("Size of the container's writable layer")
+			}
+			cm.diskUsed.UpdateValue(float64(size))
+		} else if cm.diskUsed != nil {
+			s.reg.RemovePrefix("containers/" + cm.name + "/disk/used")
+			cm.diskUsed = nil
+		}
+	}
+	if r.err != nil {
+		return fmt.Errorf("container sizes: %w", r.err)
+	}
+	return nil
+}
+
+// startSizeRefresh starts a size listing when diskInterval has passed since the
+// last one started and none is running.
+func (s *ContainersSource) startSizeRefresh(ctx context.Context, now time.Time) {
+	s.sizeMu.Lock()
+	due := !s.sizeBusy && (s.sizeStarted.IsZero() || now.Sub(s.sizeStarted) >= s.diskInterval)
+	if due {
+		s.sizeBusy, s.sizeStarted = true, now
+	}
+	s.sizeMu.Unlock()
+	if !due {
+		return
+	}
+	s.spawn(func() {
+		sizes, err := s.sizeClient.writableSizes(ctx)
+		s.sizeMu.Lock()
+		s.sizeDone = &sizeRefresh{sizes: sizes, err: err}
+		s.sizeBusy = false
+		s.sizeMu.Unlock()
+	})
 }
 
 func (s *ContainersSource) register(id, name string) *containerMetrics {
@@ -297,5 +381,6 @@ func validSegment(name string) bool {
 
 func (s *ContainersSource) Close() error {
 	s.client.http.CloseIdleConnections()
+	s.sizeClient.http.CloseIdleConnections()
 	return nil
 }
