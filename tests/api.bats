@@ -109,3 +109,22 @@ BASE_URL="http://localhost:3847"
   [[ $(echo "$self" | jq -r '.disk.io.read_rate.valueType') == "bytes_per_sec" ]]
   [[ $(echo "$self" | jq '.pids.value') -ge 1 ]]
 }
+
+@test "container writable-layer size appears after the first size refresh" {
+  # The first refresh starts on the first tick and is applied on a later one.
+  for _ in $(seq 1 20); do
+    used=$(curl -s "$BASE_URL/api/v1/stats.json" | jq '.metrics.containers["system-stats-api"].disk.used')
+    [[ "$used" != "null" ]] && break
+    sleep 0.5
+  done
+  [[ $(echo "$used" | jq -r '.valueType') == "bytes" ]]
+  [[ $(echo "$used" | jq '.value') -ge 0 ]]
+}
+
+@test "docker data root disk metrics" {
+  # docker-compose.yml mounts the host's /var/lib/docker and sets DOCKER_ROOT_PATH.
+  disk=$(curl -s "$BASE_URL/api/v1/stats.json" | jq '.metrics.docker.disk')
+  [[ $(echo "$disk" | jq '.total.value') -gt 0 ]]
+  [[ $(echo "$disk" | jq -r '.used.valueType') == "bytes" ]]
+  [[ $(echo "$disk" | jq -r '.percent.valueType') == "percent" ]]
+}

@@ -16,8 +16,10 @@ services:
       - /proc:/host/proc:ro
       - /mnt/user:/host/mnt/user:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker:/host/var/lib/docker:ro
     environment:
       - HOST_PROC=/host/proc
+      - DOCKER_ROOT_PATH=/host/var/lib/docker
     command: ["node", "dist/server.js"]
     deploy:
       resources:
