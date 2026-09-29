@@ -34,6 +34,7 @@ func main() {
 		Interval:    durationEnv("SAMPLE_INTERVAL", time.Second),
 		HistorySize: intEnv("HISTORY_SIZE", metrics.DefaultHistorySize),
 	}
+	containerDiskInterval := durationEnv("CONTAINER_DISK_INTERVAL", sources.DefaultContainerDiskInterval)
 	reg := metrics.NewRegistry(cfg)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -52,10 +53,14 @@ func main() {
 
 	// Without the daemon socket the containers category is absent, and the log says why.
 	socket := envOr("DOCKER_SOCKET", sources.DefaultDockerSocket)
-	if containers, err := sources.NewContainersSource(reg, socket, runtime.NumCPU(), gpuProcs); err != nil {
+	if containers, err := sources.NewContainersSource(reg, socket, runtime.NumCPU(), gpuProcs, containerDiskInterval); err != nil {
 		log.Printf("Container metrics disabled: %v", err)
 	} else {
 		manager.Register(containers)
+	}
+
+	if root := os.Getenv("DOCKER_ROOT_PATH"); root != "" {
+		manager.Register(sources.NewDockerDiskSource(reg, root))
 	}
 
 	go manager.Run(ctx)

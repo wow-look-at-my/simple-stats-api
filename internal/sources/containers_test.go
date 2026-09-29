@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,6 +25,8 @@ type fakeDaemon struct {
 	stats      map[string]dockerStats
 	top        map[string][]int
 	listErr    bool
+	sizeErr    bool
+	sizeCalls  int
 }
 
 func (d *fakeDaemon) serve(t *testing.T) string {
@@ -39,7 +42,22 @@ func (d *fakeDaemon) serve(t *testing.T) string {
 			http.Error(w, "daemon down", http.StatusInternalServerError)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(d.containers)
+		if r.URL.Query().Get("size") == "true" {
+			d.sizeCalls++
+			if d.sizeErr {
+				http.Error(w, "size walk failed", http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(d.containers)
+			return
+		}
+		// Like the daemon, a plain listing carries no sizes.
+		plain := make([]dockerContainer, len(d.containers))
+		for i, c := range d.containers {
+			c.SizeRw = nil
+			plain[i] = c
+		}
+		_ = json.NewEncoder(w).Encode(plain)
 	})
 	mux.HandleFunc("/containers/", func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/containers/"), "/")
@@ -118,7 +136,7 @@ func TestContainersSourceLifecycle(t *testing.T) {
 	sock := d.serve(t)
 	reg := testRegistry()
 	gpu := fakeGPU{usage: map[int]GPUProcessUsage{42: {SMPercent: 30, VRAMBytes: 512 << 20}}}
-	s, err := NewContainersSource(reg, sock, 8, gpu)
+	s, err := NewContainersSource(reg, sock, 8, gpu, DefaultContainerDiskInterval)
 	require.NoError(t, err)
 	s.clock = secondTicker()
 
@@ -199,7 +217,7 @@ func TestContainersSourceSkipsNumericNames(t *testing.T) {
 		stats: map[string]dockerStats{"aaa": statsAt(0, 1, 1, 0, 0, 0, 0, 1), "bbb": statsAt(0, 1, 1, 0, 0, 0, 0, 1)},
 	}
 	reg := testRegistry()
-	s, err := NewContainersSource(reg, d.serve(t), 2, nil)
+	s, err := NewContainersSource(reg, d.serve(t), 2, nil, DefaultContainerDiskInterval)
 	require.NoError(t, err)
 	require.NoError(t, s.Update(context.Background()))
 	_, ok := metricValue(t, reg, "containers/12345/pids")
@@ -211,8 +229,156 @@ func TestContainersSourceSkipsNumericNames(t *testing.T) {
 }
 
 func TestNewContainersSourceMissingSocket(t *testing.T) {
-	_, err := NewContainersSource(testRegistry(), filepath.Join(t.TempDir(), "nope.sock"), 1, nil)
+	_, err := NewContainersSource(testRegistry(), filepath.Join(t.TempDir(), "nope.sock"), 1, nil, DefaultContainerDiskInterval)
 	require.Error(t, err)
+}
+
+func TestNewContainersSourceRejectsNonPositiveDiskInterval(t *testing.T) {
+	d := &fakeDaemon{}
+	_, err := NewContainersSource(testRegistry(), d.serve(t), 1, nil, 0)
+	require.Error(t, err)
+}
+
+func size(n int64) *int64 { return &n }
+
+// historyLen counts the samples a metric holds before its current value.
+func historyLen(t *testing.T, reg *metrics.Registry, path string) int {
+	t.Helper()
+	for _, m := range reg.AllMetrics() {
+		if m.Path() == path {
+			return len(m.ToJSON().History)
+		}
+	}
+	t.Fatalf("metric %s is not registered", path)
+	return 0
+}
+
+func TestContainersSourceDiskUsed(t *testing.T) {
+	d := &fakeDaemon{
+		containers: []dockerContainer{
+			{ID: "aaa", Names: []string{"/web"}, State: "running", SizeRw: size(4096)},
+			{ID: "bbb", Names: []string{"/db"}, State: "running"},
+		},
+		stats: map[string]dockerStats{"aaa": statsAt(0, 1, 1, 0, 0, 0, 0, 1), "bbb": statsAt(0, 1, 1, 0, 0, 0, 0, 1)},
+	}
+	reg := testRegistry()
+	s, err := NewContainersSource(reg, d.serve(t), 2, nil, 3*time.Second)
+	require.NoError(t, err)
+	s.clock = secondTicker()
+	s.spawn = func(f func()) { f() }
+	ctx := context.Background()
+	sizeCalls := func() int {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.sizeCalls
+	}
+	setWebSize := func(v *int64) {
+		d.mu.Lock()
+		d.containers[0].SizeRw = v
+		d.mu.Unlock()
+	}
+
+	// Its result lands on the next tick.
+	require.NoError(t, s.Update(ctx))
+	assert.Equal(t, 1, sizeCalls())
+	_, ok := metricValue(t, reg, "containers/web/disk/used")
+	assert.False(t, ok)
+
+	require.NoError(t, s.Update(ctx))
+	v, ok := metricValue(t, reg, "containers/web/disk/used")
+	require.True(t, ok)
+	assert.Equal(t, 4096.0, v)
+	assert.Equal(t, 0, historyLen(t, reg, "containers/web/disk/used"))
+	_, ok = metricValue(t, reg, "containers/db/disk/used")
+	assert.False(t, ok, "a container without SizeRw has no size")
+
+	// The daemon's new size is not read, and the one is not re-fed.
+	setWebSize(size(8192))
+	require.NoError(t, s.Update(ctx))
+	assert.Equal(t, 1, sizeCalls())
+	v, _ = metricValue(t, reg, "containers/web/disk/used")
+	assert.Equal(t, 4096.0, v)
+	assert.Equal(t, 0, historyLen(t, reg, "containers/web/disk/used"), "a stale size must not become a new sample")
+
+	require.NoError(t, s.Update(ctx))
+	assert.Equal(t, 2, sizeCalls())
+	require.NoError(t, s.Update(ctx))
+	v, _ = metricValue(t, reg, "containers/web/disk/used")
+	assert.Equal(t, 8192.0, v)
+	assert.Equal(t, 1, historyLen(t, reg, "containers/web/disk/used"))
+
+	// The daemon stops reporting the size: the metric goes.
+	setWebSize(nil)
+	for i := 0; i < 3; i++ {
+		require.NoError(t, s.Update(ctx))
+	}
+	assert.Equal(t, 3, sizeCalls())
+	_, ok = metricValue(t, reg, "containers/web/disk/used")
+	assert.False(t, ok)
+
+	// A failed refresh removes the sizes and reports the error.
+	setWebSize(size(100))
+	for i := 0; i < 3; i++ {
+		require.NoError(t, s.Update(ctx))
+	}
+	_, ok = metricValue(t, reg, "containers/web/disk/used")
+	require.True(t, ok)
+	d.mu.Lock()
+	d.sizeErr = true
+	d.mu.Unlock()
+	require.NoError(t, s.Update(ctx), "not due")
+	require.NoError(t, s.Update(ctx), "the failed refresh runs")
+	require.Error(t, s.Update(ctx), "the failure is applied")
+	_, ok = metricValue(t, reg, "containers/web/disk/used")
+	assert.False(t, ok)
+
+	// The container stops: its size goes with the rest of its metrics.
+	d.mu.Lock()
+	d.sizeErr = false
+	d.mu.Unlock()
+	for i := 0; i < 3; i++ {
+		require.NoError(t, s.Update(ctx))
+	}
+	_, ok = metricValue(t, reg, "containers/web/disk/used")
+	require.True(t, ok)
+	d.mu.Lock()
+	d.containers = d.containers[1:]
+	d.mu.Unlock()
+	require.NoError(t, s.Update(ctx))
+	for _, m := range reg.AllMetrics() {
+		assert.NotContains(t, m.Path(), "containers/web/")
+	}
+}
+
+// The default spawn runs the refresh off the tick goroutine.
+func TestContainersSourceDiskUsedBackground(t *testing.T) {
+	d := &fakeDaemon{
+		containers: []dockerContainer{{ID: "aaa", Names: []string{"/web"}, State: "running", SizeRw: size(512)}},
+		stats:      map[string]dockerStats{"aaa": statsAt(0, 1, 1, 0, 0, 0, 0, 1)},
+	}
+	reg := testRegistry()
+	s, err := NewContainersSource(reg, d.serve(t), 2, nil, time.Hour)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		if s.Update(context.Background()) != nil {
+			return false
+		}
+		v, ok := metricValue(t, reg, "containers/web/disk/used")
+		return ok && v == 512
+	}, 5*time.Second, 10*time.Millisecond)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	assert.Equal(t, 1, d.sizeCalls, "one refresh per interval")
+}
+
+func TestSizesByID(t *testing.T) {
+	got := sizesByID([]dockerContainer{
+		{ID: "a", SizeRw: size(10)},
+		{ID: "b"},
+		{ID: "c", SizeRw: size(0)},
+		{ID: "d", SizeRw: size(-1)},
+	})
+	assert.Equal(t, map[string]int64{"a": 10, "c": 0}, got)
 }
 
 func TestContainerCPUPercent(t *testing.T) {

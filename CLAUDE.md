@@ -42,6 +42,7 @@ internal/
     gpu_processes.go      # Per-process GPU use via NVML (//go:build gpu); feeds containers
     docker.go             # Docker Engine API client over the unix socket (stdlib only)
     containers.go         # containers/<name>/* and docker/containers, reconciled per tick
+    docker_disk.go, docker_disk_stub.go # docker/disk/* statfs of DOCKER_ROOT_PATH (//go:build linux / !linux)
   api/                    # HTTP layer
     router.go, handlers.go, schema.go
     tree.go               # Shared flat->nested tree (renders data + schema)
@@ -71,6 +72,7 @@ tests/                    # BATS integration tests
   `Registry.RemovePrefix` when the container stops or the daemon stops answering, because a stale last value reads as a live reading. The container
   NAME is the path segment, so an all-digit name is skipped (the tree reads a numeric segment as an array index). Per-container GPU use comes from
   `GPUProcessReader` (NVML process lists mapped through `docker top` host PIDs). It is registered only once work is attributed.
+  `containers/<name>/disk/used` (`SizeRw`) comes from a background `size=true` listing every `CONTAINER_DISK_INTERVAL`, fed once per refresh.
 - **`?history=N`** caps every history array in the response. Pollers use `history=0`.
 - **Optional GPU / OS portability**: `gpu.go` uses `//go:build gpu` (the Docker build passes `-tags gpu`); `disk.go` is `//go:build linux`. Stubs
   cover the other cases.
