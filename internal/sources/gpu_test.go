@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,15 +137,23 @@ func TestGPUSourceUpdate(t *testing.T) {
 
 func TestStreamSMIGivesEveryLine(t *testing.T) {
 	var lines []string
+	var up atomic.Bool
+	upWhileRunning := false
 	st := &fakeStarter{out: map[string]string{"x": "a\nb\n"}}
-	err := streamSMI(context.Background(), st.start, []string{"x"}, func(l string, _ time.Time) { lines = append(lines, l) })
+	err := streamSMI(context.Background(), st.start, []string{"x"}, func(l string, _ time.Time) {
+		lines = append(lines, l)
+		upWhileRunning = up.Load()
+	}, &up)
 	require.ErrorContains(t, err, "stream ended")
 	assert.Equal(t, []string{"a", "b"}, lines)
+	assert.True(t, upWhileRunning, "up is set while the child runs")
+	assert.False(t, up.Load(), "up clears when the child ends")
 
 	fail := func(context.Context, ...string) (io.Reader, func() error, error) {
 		return nil, nil, errors.New("no binary")
 	}
-	require.ErrorContains(t, streamSMI(context.Background(), fail, []string{"x"}, nil), "no binary")
+	require.ErrorContains(t, streamSMI(context.Background(), fail, []string{"x"}, nil, &up), "no binary")
+	assert.False(t, up.Load(), "a child that never started is not up")
 }
 
 func TestFollowSMIStopsWithContext(t *testing.T) {
@@ -152,7 +161,7 @@ func TestFollowSMIStopsWithContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		followSMI(ctx, st.start, []string{"x"}, func(string, time.Time) {})
+		followSMI(ctx, st.start, []string{"x"}, func(string, time.Time) {}, nil)
 		close(done)
 	}()
 	require.Eventually(t, func() bool { return st.count() == 1 }, time.Second, 5*time.Millisecond)
@@ -210,6 +219,12 @@ func TestGPUProcessUsageMergesVRAMAndPmon(t *testing.T) {
 	now := time.Unix(1000, 0)
 	r.now = func() time.Time { return now }
 
+	_, err := r.ProcessUsage()
+	require.ErrorContains(t, err, "compute-apps stream is down", "a dead stream is an error, not an idle GPU")
+	require.ErrorContains(t, err, "pmon stream is down")
+	r.appsUp.Store(true)
+	r.pmonUp.Store(true)
+
 	for _, l := range []string{"GPU-a, 42, 512", "GPU-b, 42, 256", "GPU-a, 43, [N/A]", "garbage", "GPU-a, x, 1"} {
 		r.onAppsLine(l, now)
 	}
@@ -223,7 +238,7 @@ func TestGPUProcessUsageMergesVRAMAndPmon(t *testing.T) {
 	}
 
 	usage, err := r.ProcessUsage()
-	require.ErrorContains(t, err, "pid 43: memory not reported")
+	require.EqualError(t, err, "pid 43: memory not reported")
 	assert.InDelta(t, 40, usage[42].SMPercent, 0, "SM use sums across GPUs")
 	assert.Equal(t, uint64(768*mib), usage[42].VRAMBytes, "VRAM sums across GPUs")
 	assert.InDelta(t, 20, usage[44].SMPercent, 0)

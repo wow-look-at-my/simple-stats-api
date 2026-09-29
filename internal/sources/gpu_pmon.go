@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -55,6 +56,8 @@ type vramSample struct {
 type gpuProcessReader struct {
 	fresh time.Duration
 	now   func() time.Time
+	// An idle GPU gives no compute-apps rows, so only these flags tell idle from a dead stream.
+	appsUp, pmonUp atomic.Bool
 
 	mu   sync.Mutex
 	sm   map[procKey]smSample
@@ -98,6 +101,12 @@ func (r *gpuProcessReader) ProcessUsage() (map[int]GPUProcessUsage, error) {
 	out := map[int]GPUProcessUsage{}
 	var failed []string
 	cutoff := r.now().Add(-r.fresh)
+	if !r.appsUp.Load() {
+		failed = append(failed, "nvidia-smi compute-apps stream is down")
+	}
+	if !r.pmonUp.Load() {
+		failed = append(failed, "nvidia-smi pmon stream is down")
+	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()

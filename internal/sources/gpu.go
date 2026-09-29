@@ -226,9 +226,9 @@ func initGPUSources(ctx context.Context, reg *metrics.Registry, manager *Manager
 	log.Printf("Registered %d GPU(s)", len(readings))
 
 	sctx, cancel := context.WithCancel(ctx)
-	go followSMI(sctx, start, loopArgs(gpuQueryArgs, interval), src.onLine)
+	go followSMI(sctx, start, loopArgs(gpuQueryArgs, interval), src.onLine, nil)
 	r := newGPUProcessReader(fresh)
-	go followSMI(sctx, start, loopArgs(computeAppsArgs, interval), r.onAppsLine)
-	go followSMI(sctx, start, pmonArgs, r.onPmonLine)
+	go followSMI(sctx, start, loopArgs(computeAppsArgs, interval), r.onAppsLine, &r.appsUp)
+	go followSMI(sctx, start, pmonArgs, r.onPmonLine, &r.pmonUp)
 	return cancel, r, nil
 }

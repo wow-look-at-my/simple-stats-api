@@ -8,6 +8,7 @@ import (
 	"log"
 	"os/exec"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -41,9 +42,10 @@ func freshWindow(interval time.Duration) time.Duration {
 }
 
 // followSMI keeps one nvidia-smi child alive until ctx ends, and gives each stdout line to onLine.
-func followSMI(ctx context.Context, start smiStarter, args []string, onLine func(line string, at time.Time)) {
+// up, when set, is true only while the child runs.
+func followSMI(ctx context.Context, start smiStarter, args []string, onLine func(line string, at time.Time), up *atomic.Bool) {
 	for {
-		err := streamSMI(ctx, start, args, onLine)
+		err := streamSMI(ctx, start, args, onLine, up)
 		if ctx.Err() != nil {
 			return
 		}
@@ -56,10 +58,14 @@ func followSMI(ctx context.Context, start smiStarter, args []string, onLine func
 	}
 }
 
-func streamSMI(ctx context.Context, start smiStarter, args []string, onLine func(string, time.Time)) error {
+func streamSMI(ctx context.Context, start smiStarter, args []string, onLine func(string, time.Time), up *atomic.Bool) error {
 	out, wait, err := start(ctx, args...)
 	if err != nil {
 		return err
+	}
+	if up != nil {
+		up.Store(true)
+		defer up.Store(false)
 	}
 	sc := bufio.NewScanner(out)
 	for sc.Scan() {
