@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,43 +52,127 @@ func TestParseGPUQueryRejectsWrongShape(t *testing.T) {
 	require.ErrorContains(t, err, "bad index")
 }
 
-func TestGPUSourceRegistersOnlyReportedFields(t *testing.T) {
+// fakeStarter records each long-running nvidia-smi start and serves canned stdout.
+type fakeStarter struct {
+	mu     sync.Mutex
+	out    map[string]string
+	starts [][]string
+}
+
+func (f *fakeStarter) start(_ context.Context, args ...string) (io.Reader, func() error, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.starts = append(f.starts, args)
+	return strings.NewReader(f.out[args[0]]), func() error { return nil }, nil
+}
+
+func (f *fakeStarter) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.starts)
+}
+
+func TestInitGPUSourcesStartsOneLoopPerStream(t *testing.T) {
 	reg := newTestRegistry()
 	smi := fakeSMI{gpuQueryArgs[0]: "0, 8192, 45, 1024, 61, [Not Supported]\n"}
+	st := &fakeStarter{out: map[string]string{computeAppsArgs[0]: "GPU-a, 42, 512\n"}}
 	m := NewManager(reg)
-	_, procs, err := initGPUSources(context.Background(), reg, m, smi.run, func(context.Context) (io.Reader, func() error, error) {
-		return nil, nil, errors.New("no pmon in test")
-	})
+	cleanup, procs, err := initGPUSources(context.Background(), reg, m, smi.run, st.start)
 	require.NoError(t, err)
+	defer cleanup()
 	require.NotNil(t, procs)
+
+	require.Eventually(t, func() bool { return st.count() == 3 }, time.Second, 5*time.Millisecond)
+	st.mu.Lock()
+	firsts := []string{}
+	for _, args := range st.starts {
+		firsts = append(firsts, args[0])
+		if args[0] != "pmon" {
+			assert.Equal(t, []string{"-lms", "1000"}, args[len(args)-2:], "a query loops inside one process")
+		}
+	}
+	st.mu.Unlock()
+	assert.ElementsMatch(t, []string{gpuQueryArgs[0], computeAppsArgs[0], "pmon"}, firsts)
 
 	m.Tick(context.Background())
 	v, ok := metricValue(t, reg, "gpu/0/utilization")
-	require.True(t, ok)
+	require.True(t, ok, "the detection reading seeds the first tick")
 	assert.InDelta(t, 45, v, 0)
 	v, ok = metricValue(t, reg, "gpu/0/vram")
 	require.True(t, ok)
 	assert.InDelta(t, 1024*mib, v, 0)
 	_, ok = metricValue(t, reg, "gpu/0/fan_speed")
 	assert.False(t, ok, "a field the device does not report stays unregistered")
+
+	require.Eventually(t, func() bool {
+		u, _ := procs.ProcessUsage()
+		return u[42].VRAMBytes == 512*mib
+	}, time.Second, 5*time.Millisecond)
+	assert.Equal(t, 3, st.count(), "reads start no process")
 }
 
-func TestGPUSourceUpdateReportsLostField(t *testing.T) {
+func TestGPUSourceUpdate(t *testing.T) {
 	reg := newTestRegistry()
 	first, err := parseGPUQuery([]byte("0, 8192, 45, 1024, 61, 30\n"))
 	require.NoError(t, err)
-	smi := fakeSMI{gpuQueryArgs[0]: "0, 8192, [N/A], 1024, 61, 30\n"}
-	s := newGPUSource(reg, smi.run, first)
+	s := newGPUSource(reg, 3*time.Second, first)
+	now := time.Unix(1000, 0)
+	s.now = func() time.Time { return now }
+
+	require.ErrorContains(t, s.Update(context.Background()), "gpu 0: no reading in the last 3s")
+
+	s.onLine("0, 8192, 50, 2048, 62, 31", now)
+	require.NoError(t, s.Update(context.Background()))
+	v, _ := metricValue(t, reg, "gpu/0/vram")
+	assert.InDelta(t, 2048*mib, v, 0)
+
+	s.onLine("not, a, row", now)
+	s.onLine("0, 8192, [N/A], 1024, 61, 30", now)
 	require.ErrorContains(t, s.Update(context.Background()), "gpu 0 utilization: not reported")
 
-	smi[gpuQueryArgs[0]] = ""
-	require.ErrorContains(t, s.Update(context.Background()), "gpu 0: missing from nvidia-smi output")
+	now = now.Add(4 * time.Second)
+	require.ErrorContains(t, s.Update(context.Background()), "gpu 0: no reading in the last 3s")
+}
+
+func TestStreamSMIGivesEveryLine(t *testing.T) {
+	var lines []string
+	st := &fakeStarter{out: map[string]string{"x": "a\nb\n"}}
+	err := streamSMI(context.Background(), st.start, []string{"x"}, func(l string, _ time.Time) { lines = append(lines, l) })
+	require.ErrorContains(t, err, "stream ended")
+	assert.Equal(t, []string{"a", "b"}, lines)
+
+	fail := func(context.Context, ...string) (io.Reader, func() error, error) { return nil, nil, errors.New("no binary") }
+	require.ErrorContains(t, streamSMI(context.Background(), fail, []string{"x"}, nil), "no binary")
+}
+
+func TestFollowSMIStopsWithContext(t *testing.T) {
+	st := &fakeStarter{out: map[string]string{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		followSMI(ctx, st.start, []string{"x"}, func(string, time.Time) {})
+		close(done)
+	}()
+	require.Eventually(t, func() bool { return st.count() == 1 }, time.Second, 5*time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("followSMI did not stop on cancel")
+	}
+	assert.Equal(t, 1, st.count(), "no restart inside the fixed delay")
+}
+
+func TestLoopArgsAndFreshWindow(t *testing.T) {
+	assert.Equal(t, []string{"q", "-lms", "250"}, loopArgs([]string{"q"}, 250*time.Millisecond))
+	assert.Equal(t, 3*time.Second, freshWindow(time.Second))
+	assert.Equal(t, 30*time.Second, freshWindow(10*time.Second))
 }
 
 func TestInitGPUSourcesWithoutNvidiaSMI(t *testing.T) {
 	reg := newTestRegistry()
 	fail := func(context.Context, ...string) ([]byte, error) { return nil, errors.New("executable file not found") }
-	cleanup, procs, err := initGPUSources(context.Background(), reg, NewManager(reg), fail, startPmon)
+	cleanup, procs, err := initGPUSources(context.Background(), reg, NewManager(reg), fail, startSMI)
 	require.NoError(t, err, "a host without a GPU is not an error")
 	assert.Nil(t, procs)
 	cleanup()
@@ -119,32 +204,32 @@ func TestParsePmonLine(t *testing.T) {
 }
 
 func TestGPUProcessUsageMergesVRAMAndPmon(t *testing.T) {
-	smi := fakeSMI{computeAppsArgs[0]: "42, 512\n43, [N/A]\n"}
-	r := newGPUProcessReader(smi.run)
+	r := newGPUProcessReader(3 * time.Second)
 	now := time.Unix(1000, 0)
 	r.now = func() time.Time { return now }
 
-	pmon := "# gpu pid type sm mem enc dec command\n" +
-		"    0   42    C   30   5   -   -   python\n" +
-		"    1   42    C   10   5   -   -   python\n" +
-		"    0   44    C   20   5   -   -   render\n"
-	err := r.stream(context.Background(), func(context.Context) (io.Reader, func() error, error) {
-		return strings.NewReader(pmon), func() error { return nil }, nil
-	})
-	require.ErrorContains(t, err, "stream ended")
+	for _, l := range []string{"GPU-a, 42, 512", "GPU-b, 42, 256", "GPU-a, 43, [N/A]", "garbage", "GPU-a, x, 1"} {
+		r.onAppsLine(l, now)
+	}
+	for _, l := range []string{
+		"# gpu pid type sm mem enc dec command",
+		"    0   42    C   30   5   -   -   python",
+		"    1   42    C   10   5   -   -   python",
+		"    0   44    C   20   5   -   -   render",
+	} {
+		r.onPmonLine(l, now)
+	}
 
 	usage, err := r.ProcessUsage()
 	require.ErrorContains(t, err, "pid 43: memory not reported")
 	assert.InDelta(t, 40, usage[42].SMPercent, 0, "SM use sums across GPUs")
-	assert.Equal(t, uint64(512*mib), usage[42].VRAMBytes)
+	assert.Equal(t, uint64(768*mib), usage[42].VRAMBytes, "VRAM sums across GPUs")
 	assert.InDelta(t, 20, usage[44].SMPercent, 0)
 	_, has43 := usage[43]
 	assert.False(t, has43, "unknown memory is not recorded as zero")
 
-	now = now.Add(pmonFresh + time.Second)
-	delete(smi, computeAppsArgs[0])
-	smi[computeAppsArgs[0]] = ""
+	now = now.Add(4 * time.Second)
 	usage, err = r.ProcessUsage()
 	require.NoError(t, err)
-	assert.Empty(t, usage, "stale pmon samples drop out")
+	assert.Empty(t, usage, "stale samples drop out")
 }

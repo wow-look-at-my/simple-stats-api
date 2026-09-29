@@ -1,0 +1,69 @@
+package sources
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"io"
+	"log"
+	"os/exec"
+	"strconv"
+	"time"
+)
+
+// smiRestart is the fixed delay before a dead nvidia-smi child starts again.
+const smiRestart = 5 * time.Second
+
+// smiStarter starts a long-running nvidia-smi and returns its stdout and a wait function.
+type smiStarter func(ctx context.Context, args ...string) (io.Reader, func() error, error)
+
+func startSMI(ctx context.Context, args ...string) (io.Reader, func() error, error) {
+	cmd := exec.CommandContext(ctx, "nvidia-smi", args...)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, nil, err
+	}
+	return out, cmd.Wait, nil
+}
+
+// loopArgs makes a query repeat inside one nvidia-smi process at the sample interval.
+func loopArgs(query []string, interval time.Duration) []string {
+	ms := max(interval.Milliseconds(), 1)
+	return append(append([]string{}, query...), "-lms", strconv.FormatInt(ms, 10))
+}
+
+// freshWindow is how old a streamed reading may be before it counts as missing.
+func freshWindow(interval time.Duration) time.Duration {
+	return max(3*interval, 3*time.Second)
+}
+
+// followSMI keeps one nvidia-smi child alive until ctx ends, and gives each stdout line to onLine.
+func followSMI(ctx context.Context, start smiStarter, args []string, onLine func(line string, at time.Time)) {
+	for {
+		err := streamSMI(ctx, start, args, onLine)
+		if ctx.Err() != nil {
+			return
+		}
+		log.Printf("gpu: nvidia-smi %s stopped (%v); its metrics go stale until it restarts in %s", args[0], err, smiRestart)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(smiRestart):
+		}
+	}
+}
+
+func streamSMI(ctx context.Context, start smiStarter, args []string, onLine func(string, time.Time)) error {
+	out, wait, err := start(ctx, args...)
+	if err != nil {
+		return err
+	}
+	sc := bufio.NewScanner(out)
+	for sc.Scan() {
+		onLine(sc.Text(), time.Now())
+	}
+	return errors.Join(sc.Err(), wait(), errors.New("stream ended"))
+}

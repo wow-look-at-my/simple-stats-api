@@ -7,11 +7,12 @@ import (
 	"fmt"
 	"log"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/wow-look-at-my/go-containers/set"
 	"stats-api/internal/metrics"
 )
 
@@ -19,7 +20,7 @@ import (
 
 const smiTimeout = 5 * time.Second
 
-// smiRunner runs nvidia-smi with args and returns its stdout.
+// smiRunner runs nvidia-smi once and returns its stdout. Only startup detection uses it.
 type smiRunner func(ctx context.Context, args ...string) ([]byte, error)
 
 func execSMI(ctx context.Context, args ...string) ([]byte, error) {
@@ -106,16 +107,25 @@ type gpuMetric struct {
 	get    func(gpuReading) *float64
 }
 
-// GPUSource collects metrics for every NVIDIA GPU with one nvidia-smi query per tick.
+type gpuSample struct {
+	reading gpuReading
+	at      time.Time
+}
+
+// GPUSource publishes the newest row of a looping nvidia-smi query. A tick starts no process.
 type GPUSource struct {
-	smi     smiRunner
+	fresh   time.Duration
+	now     func() time.Time
 	devices map[int][]gpuMetric
+
+	mu     sync.Mutex
+	latest map[int]gpuSample
 }
 
 // newGPUSource registers metrics under gpu/{index}/ for each field the first reading holds.
 // An absent metric says "not measurable".
-func newGPUSource(reg *metrics.Registry, smi smiRunner, first []gpuReading) *GPUSource {
-	s := &GPUSource{smi: smi, devices: map[int][]gpuMetric{}}
+func newGPUSource(reg *metrics.Registry, fresh time.Duration, first []gpuReading) *GPUSource {
+	s := &GPUSource{fresh: fresh, now: time.Now, devices: map[int][]gpuMetric{}, latest: map[int]gpuSample{}}
 	for _, g := range first {
 		var vramRange *metrics.Range
 		if g.totalVRAM != nil {
@@ -144,33 +154,41 @@ func newGPUSource(reg *metrics.Registry, smi smiRunner, first []gpuReading) *GPU
 	return s
 }
 
-func (s *GPUSource) Update(ctx context.Context) error {
-	out, err := s.smi(ctx, gpuQueryArgs...)
+// onLine stores one streamed row. A row that does not parse is logged and dropped.
+func (s *GPUSource) onLine(line string, at time.Time) {
+	readings, err := parseGPUQuery([]byte(line))
 	if err != nil {
-		return fmt.Errorf("gpu: %w", err)
+		log.Printf("gpu: %v", err)
+		return
 	}
-	readings, err := parseGPUQuery(out)
-	if err != nil {
-		return fmt.Errorf("gpu: %w", err)
-	}
-	seen := set.New[int]()
-	var failed []string
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, g := range readings {
-		seen.Add(g.index)
-		for _, m := range s.devices[g.index] {
-			if v := m.get(g); v != nil {
+		s.latest[g.index] = gpuSample{reading: g, at: at}
+	}
+}
+
+func (s *GPUSource) Update(ctx context.Context) error {
+	cutoff := s.now().Add(-s.fresh)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var failed []string
+	for idx, ms := range s.devices {
+		sample, ok := s.latest[idx]
+		if !ok || sample.at.Before(cutoff) {
+			failed = append(failed, fmt.Sprintf("gpu %d: no reading in the last %s", idx, s.fresh))
+			continue
+		}
+		for _, m := range ms {
+			if v := m.get(sample.reading); v != nil {
 				m.metric.UpdateValue(*v)
 			} else {
-				failed = append(failed, fmt.Sprintf("gpu %d %s: not reported", g.index, m.name))
+				failed = append(failed, fmt.Sprintf("gpu %d %s: not reported", idx, m.name))
 			}
 		}
 	}
-	for idx := range s.devices {
-		if !seen.Contains(idx) {
-			failed = append(failed, fmt.Sprintf("gpu %d: missing from nvidia-smi output", idx))
-		}
-	}
 	if len(failed) > 0 {
+		sort.Strings(failed)
 		return fmt.Errorf("gpu: %s", strings.Join(failed, "; "))
 	}
 	return nil
@@ -181,10 +199,11 @@ func (s *GPUSource) Close() error { return nil }
 // InitGPUSources registers the GPU source and returns a per-process usage reader and its cleanup.
 // Without nvidia-smi or a GPU the reader is nil. A missing GPU is not an error.
 func InitGPUSources(reg *metrics.Registry, manager *Manager) (cleanup func(), procs GPUProcessReader, err error) {
-	return initGPUSources(context.Background(), reg, manager, execSMI, startPmon)
+	return initGPUSources(context.Background(), reg, manager, execSMI, startSMI)
 }
 
-func initGPUSources(ctx context.Context, reg *metrics.Registry, manager *Manager, smi smiRunner, pmon pmonStarter) (func(), GPUProcessReader, error) {
+// initGPUSources runs nvidia-smi once to find the GPUs. After that, long-running children feed every reading.
+func initGPUSources(ctx context.Context, reg *metrics.Registry, manager *Manager, smi smiRunner, start smiStarter) (func(), GPUProcessReader, error) {
 	out, err := smi(ctx, gpuQueryArgs...)
 	if err != nil {
 		log.Printf("GPU metrics disabled: %v", err)
@@ -199,11 +218,17 @@ func initGPUSources(ctx context.Context, reg *metrics.Registry, manager *Manager
 		log.Printf("GPU metrics disabled: nvidia-smi reports no GPUs")
 		return func() {}, nil, nil
 	}
-	manager.Register(newGPUSource(reg, smi, readings))
+	interval := reg.Config().Interval
+	fresh := freshWindow(interval)
+	src := newGPUSource(reg, fresh, readings)
+	src.onLine(string(out), time.Now())
+	manager.Register(src)
 	log.Printf("Registered %d GPU(s)", len(readings))
 
-	pctx, cancel := context.WithCancel(ctx)
-	r := newGPUProcessReader(smi)
-	go r.follow(pctx, pmon)
+	sctx, cancel := context.WithCancel(ctx)
+	go followSMI(sctx, start, loopArgs(gpuQueryArgs, interval), src.onLine)
+	r := newGPUProcessReader(fresh)
+	go followSMI(sctx, start, loopArgs(computeAppsArgs, interval), r.onAppsLine)
+	go followSMI(sctx, start, pmonArgs, r.onPmonLine)
 	return cancel, r, nil
 }

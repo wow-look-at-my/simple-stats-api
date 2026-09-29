@@ -1,42 +1,21 @@
 package sources
 
 import (
-	"bufio"
-	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log"
-	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-var computeAppsArgs = []string{"--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"}
+// The field order here is the column order onAppsLine reads.
+var computeAppsArgs = []string{"--query-compute-apps=gpu_uuid,pid,used_memory", "--format=csv,noheader,nounits"}
 
-const (
-	// pmonRestart is the fixed delay before a dead pmon stream starts again.
-	pmonRestart = 5 * time.Second
-	// pmonFresh is how old a pmon sample may be. pmon writes one line per process each second.
-	pmonFresh = 3 * time.Second
-)
-
-// pmonStarter starts a streaming `nvidia-smi pmon` and returns its stdout and a wait function.
-type pmonStarter func(ctx context.Context) (io.Reader, func() error, error)
-
-func startPmon(ctx context.Context) (io.Reader, func() error, error) {
-	cmd := exec.CommandContext(ctx, "nvidia-smi", "pmon", "-s", "u")
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, nil, err
-	}
-	return out, cmd.Wait, nil
-}
+// pmon writes one row per GPU process each second, in one long-running process.
+var pmonArgs = []string{"pmon", "-s", "u"}
 
 // parsePmonLine reads one pmon data row: "gpu pid type sm mem ...".
 // A header, an idle row ("-" for the pid) or a row with no SM sample gives ok=false.
@@ -54,104 +33,99 @@ func parsePmonLine(line string) (gpu, pid int, sm float64, ok bool) {
 	return gpu, pid, sm, true
 }
 
+// procKey names one process on one GPU. A process on GPUs has keys.
+type procKey struct {
+	gpu string
+	pid int
+}
+
 type smSample struct {
 	pct float64
 	at  time.Time
 }
 
-// gpuProcessReader merges per-process VRAM from a compute-apps query with SM
-// utilization from a long-running pmon stream.
+// vramSample holds a nil bytes value when nvidia-smi reports the memory as [N/A].
+type vramSample struct {
+	bytes *float64
+	at    time.Time
+}
+
+// gpuProcessReader merges long-running streams: per-process VRAM from a
+// looping compute-apps query, and SM utilization from pmon.
 type gpuProcessReader struct {
-	smi smiRunner
-	now func() time.Time
+	fresh time.Duration
+	now   func() time.Time
 
-	mu sync.Mutex
-	sm map[[2]int]smSample // keyed by {gpu, pid}
+	mu   sync.Mutex
+	sm   map[procKey]smSample
+	vram map[procKey]vramSample
 }
 
-func newGPUProcessReader(smi smiRunner) *gpuProcessReader {
-	return &gpuProcessReader{smi: smi, now: time.Now, sm: map[[2]int]smSample{}}
+func newGPUProcessReader(fresh time.Duration) *gpuProcessReader {
+	return &gpuProcessReader{fresh: fresh, now: time.Now, sm: map[procKey]smSample{}, vram: map[procKey]vramSample{}}
 }
 
-// follow keeps a pmon stream alive until ctx ends, and restarts it on a fixed delay.
-func (r *gpuProcessReader) follow(ctx context.Context, start pmonStarter) {
-	for {
-		err := r.stream(ctx, start)
-		if ctx.Err() != nil {
-			return
-		}
-		log.Printf("gpu: nvidia-smi pmon stopped (%v); per-container GPU utilization is stale until it restarts in %s", err, pmonRestart)
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(pmonRestart):
-		}
+func (r *gpuProcessReader) onPmonLine(line string, at time.Time) {
+	gpu, pid, sm, ok := parsePmonLine(line)
+	if !ok {
+		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sm[procKey{strconv.Itoa(gpu), pid}] = smSample{pct: sm, at: at}
 }
 
-func (r *gpuProcessReader) stream(ctx context.Context, start pmonStarter) error {
-	out, wait, err := start(ctx)
+// onAppsLine stores one compute-apps row. A row that does not parse is logged and dropped.
+func (r *gpuProcessReader) onAppsLine(line string, at time.Time) {
+	rows, err := csvRows([]byte(line))
+	if err != nil || len(rows) != 1 || len(rows[0]) != 3 {
+		log.Printf("gpu: unreadable compute-apps row %q", line)
+		return
+	}
+	pid, err := strconv.Atoi(rows[0][1])
 	if err != nil {
-		return err
+		log.Printf("gpu: bad pid in compute-apps row %q", line)
+		return
 	}
-	sc := bufio.NewScanner(out)
-	for sc.Scan() {
-		gpu, pid, sm, ok := parsePmonLine(sc.Text())
-		if !ok {
-			continue
-		}
-		r.mu.Lock()
-		r.sm[[2]int{gpu, pid}] = smSample{pct: sm, at: r.now()}
-		r.mu.Unlock()
-	}
-	return errors.Join(sc.Err(), wait(), errors.New("stream ended"))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.vram[procKey{rows[0][0], pid}] = vramSample{bytes: scaled(smiValue(rows[0][2]), mib), at: at}
 }
 
-// ProcessUsage returns GPU use by host PID. A failed VRAM query is an error, and the SM figures still return.
+// ProcessUsage returns GPU use by host PID from the fresh stream samples, and drops stale ones.
+// Memory reported as [N/A] is an error, and the other figures still return.
 func (r *gpuProcessReader) ProcessUsage() (map[int]GPUProcessUsage, error) {
 	out := map[int]GPUProcessUsage{}
 	var failed []string
+	cutoff := r.now().Add(-r.fresh)
 
-	if raw, err := r.smi(context.Background(), computeAppsArgs...); err != nil {
-		failed = append(failed, fmt.Sprintf("compute apps: %v", err))
-	} else if rows, err := csvRows(raw); err != nil {
-		failed = append(failed, fmt.Sprintf("compute apps: %v", err))
-	} else {
-		for _, row := range rows {
-			if len(row) != 2 {
-				failed = append(failed, fmt.Sprintf("compute apps: want 2 fields in %q", strings.Join(row, ",")))
-				continue
-			}
-			pid, err := strconv.Atoi(row[0])
-			if err != nil {
-				failed = append(failed, fmt.Sprintf("compute apps: bad pid %q", row[0]))
-				continue
-			}
-			mem := smiValue(row[1])
-			if mem == nil {
-				failed = append(failed, fmt.Sprintf("pid %d: memory not reported", pid))
-				continue
-			}
-			u := out[pid]
-			u.VRAMBytes += uint64(*mem * mib)
-			out[pid] = u
-		}
-	}
-
-	cutoff := r.now().Add(-pmonFresh)
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	for k, s := range r.vram {
+		if s.at.Before(cutoff) {
+			delete(r.vram, k)
+			continue
+		}
+		if s.bytes == nil {
+			failed = append(failed, fmt.Sprintf("pid %d: memory not reported", k.pid))
+			continue
+		}
+		u := out[k.pid]
+		u.VRAMBytes += uint64(*s.bytes)
+		out[k.pid] = u
+	}
 	for k, s := range r.sm {
 		if s.at.Before(cutoff) {
 			delete(r.sm, k)
 			continue
 		}
-		u := out[k[1]]
+		u := out[k.pid]
 		u.SMPercent += s.pct
-		out[k[1]] = u
+		out[k.pid] = u
 	}
-	r.mu.Unlock()
 
 	if len(failed) > 0 {
+		sort.Strings(failed)
 		return out, errors.New(strings.Join(failed, "; "))
 	}
 	return out, nil
