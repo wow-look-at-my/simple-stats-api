@@ -3,9 +3,8 @@ module stats-api
 go 1.26
 
 require (
-	github.com/NVIDIA/go-nvml v0.12.4-0
 	github.com/stretchr/testify v1.11.1
-	github.com/wow-look-at-my/go-containers v0.0.0-20260826161058-40a3d1ef3d41 // go-toolchain:auto-branch
+	github.com/wow-look-at-my/go-containers v0.0.0 // go-toolchain:auto-branch
 )
 
 require (
