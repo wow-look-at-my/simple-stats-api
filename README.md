@@ -187,7 +187,8 @@ internal/
     disk.go / disk_stub.go   # Filesystem + I/O from /proc/diskstats (Linux only)
     network.go               # Network throughput from /proc/net/dev
     system.go                # Load average + uptime from /proc
-    gpu.go                   # NVIDIA GPU via nvidia-smi
+    smi_stream.go            # Long-running nvidia-smi children
+    gpu.go                   # NVIDIA GPU via a looping nvidia-smi query
     gpu_pmon.go              # Per-process GPU use via nvidia-smi
     docker.go                # Docker Engine API client over the unix socket
     containers.go            # Per-container metrics, reconciled every tick

@@ -36,8 +36,9 @@ internal/
     rate.go               # rateTracker: byte counters -> per-second rates
     cpu.go, ram.go, network.go, system.go, self.go
     disk.go, disk_stub.go # Filesystem + I/O (//go:build linux / !linux)
-    gpu.go                # GPU via one nvidia-smi --query-gpu per tick
-    gpu_pmon.go           # Per-process GPU use: compute-apps query + streamed pmon; feeds containers
+    smi_stream.go         # Long-running nvidia-smi children, restarted after a fixed delay
+    gpu.go                # GPU via a looping nvidia-smi --query-gpu
+    gpu_pmon.go           # Per-process GPU use: looping compute-apps query + pmon; feeds containers
     docker.go             # Docker Engine API client over the unix socket (stdlib only)
     containers.go         # containers/<name>/* and docker/containers, reconciled per tick
   api/                    # HTTP layer
@@ -66,6 +67,7 @@ tests/                    # BATS integration tests
 - **Unknown is not zero**: a value the host cannot give stays unregistered, and its `Update` returns an error. Examples: unreadable meminfo, a failed statfs, a GPU field that `nvidia-smi` reports as `[N/A]`. Nothing invents a `0`.
 - **Dynamic metric sets**: containers come and go. `containers.go` registers a container's metrics when it first appears. It calls `Registry.RemovePrefix` when the container stops or the daemon stops answering, because a stale last value reads as a live reading. The container NAME is the path segment, so an all-digit name is skipped (the tree reads a numeric segment as an array index). Per-container GPU use comes from `GPUProcessReader`, which maps `nvidia-smi` process lists through `docker top` host PIDs. A container gets GPU metrics only when `nvidia-smi` attributes work to it.
 - **`?history=N`** caps every history array in the response. Pollers use `history=0`.
+- **No process per tick**: `nvidia-smi` runs one time at startup to find the GPUs. After that, three long-running children stream every reading, and a tick reads their newest rows. Never add a per-tick `exec`.
 - **Optional GPU / OS portability**: GPU metrics register only when `nvidia-smi` answers at startup. `disk.go` is `//go:build linux`, with a stub for other targets.
 
 ### Adding New Metric Sources
