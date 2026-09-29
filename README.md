@@ -17,7 +17,7 @@ curl -fSL "https://dl.pazer.build/simple-stats-api?os=linux&arch=amd64" -o stats
 DISK_PATH=/ ./stats-api
 ```
 
-The API is available at `http://localhost:3847`. The buildhost binary is built without cgo and has no NVML. GPU metrics need the Docker image below.
+The API is available at `http://localhost:3847`. The buildhost binary is built without cgo. GPU metrics come from `nvidia-smi`; the Docker image below mounts it.
 
 ## API
 
@@ -132,11 +132,9 @@ All origins, methods, and headers are allowed.
 | `self/sys` | bytes | Total memory obtained from the OS |
 | `self/goroutines` | count | Number of running goroutines |
 
-GPU metrics are only present when NVIDIA GPUs are detected via NVML, and disk/network
-metrics require Linux. Numeric path segments (`cpu/cores/0`, `gpu/0`) become JSON arrays.
+GPU metrics show only when `nvidia-smi` reports NVIDIA GPUs at startup. Disk and network metrics require Linux. Numeric path segments (`cpu/cores/0`, `gpu/0`) become JSON arrays.
 
-Container metrics come from the Docker Engine API over `DOCKER_SOCKET`. The category is absent when the socket is not there. A container's metrics appear while it runs and are removed when it stops. Per-container GPU figures need NVML and appear only for a container whose processes NVML attributes GPU work to. A container whose name is all digits is skipped with a log line, because the response tree reads a numeric segment as an array index.
-
+Container metrics come from the Docker Engine API over `DOCKER_SOCKET`. The category is absent when the socket is not there. A container's metrics show while it runs and go away when it stops. Per-container GPU figures come from `nvidia-smi`. A container gets them only when `nvidia-smi` attributes GPU work to its processes. A container whose name is all digits is skipped and logged, because the response tree reads a numeric segment as an array index.
 `GET /api/v1/stats.json?history=N` caps every metric's `history` array at N samples. A client that polls every second uses `history=0` for the current values alone.
 
 A metric the host cannot report is **left out** of the response rather than sent as
@@ -148,12 +146,11 @@ A metric the host cannot report is **left out** of the response rather than sent
 ### Build and test
 
 ```bash
-CGO_ENABLED=1 go-toolchain --cgo   # mod tidy, vet, unit tests with coverage, build, then the dats suite
+go-toolchain                       # mod tidy, vet, unit tests with coverage, build, then the dats suite
 dats test dats                     # the API suite alone, against build/stats-api
 ```
 
-cgo is on because go-nvml is cgo-only, and the `gpu`-tagged files must be reachable by vet. The API suite in `dats/api.dats` starts the built binary on a private port per test and checks the HTTP contract with `curl` and `jq`. No container is involved. Container metrics need a Docker daemon, which a sandboxed test never has. That path is covered by the fake-daemon unit test in `internal/sources`.
-
+The API suite in `dats/api.dats` starts the built binary on a private port per test and checks the HTTP contract with `curl` and `jq`. No container is involved. Container metrics need a Docker daemon, which a sandboxed test never has. That path is covered by the fake-daemon unit test in `internal/sources`.
 ### Project Structure
 
 ```
@@ -173,8 +170,9 @@ internal/
     disk.go / disk_stub.go   # Filesystem + I/O from /proc/diskstats (Linux only)
     network.go               # Network throughput from /proc/net/dev
     system.go                # Load average + uptime from /proc
-    gpu.go / gpu_stub.go     # NVIDIA GPU via NVML (build tag: gpu)
-    gpu_processes.go         # Per-process GPU use via NVML (build tag: gpu)
+    smi_stream.go            # Long-running nvidia-smi children
+    gpu.go                   # NVIDIA GPU via a looping nvidia-smi query
+    gpu_pmon.go              # Per-process GPU use via nvidia-smi
     docker.go                # Docker Engine API client over the unix socket
     containers.go            # Per-container metrics, reconciled every tick
     self.go                  # Go runtime stats
@@ -192,8 +190,8 @@ docker-compose.yml           # GPU-capable container build and runtime configura
 ## Docker (GPU deployment)
 
 The container uses a multi-stage build:
-1. **Builder**: `golang:1.26` compiles the binary with CGO and `-tags gpu`
-2. **Runtime**: `nvidia/cuda:12.6.3-base-ubuntu24.04` for NVML support
+1. **Builder**: `golang:1.26` compiles a static binary (`CGO_ENABLED=0`)
+2. **Runtime**: `nvidia/cuda:12.6.3-base-ubuntu24.04`. The NVIDIA runtime mounts `nvidia-smi` into it
 
 ### Volumes
 

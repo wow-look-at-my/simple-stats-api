@@ -4,14 +4,12 @@
 
 - `go-toolchain` (the org build tool. It fetches Go itself)
 - [dats](https://github.com/wow-look-at-my/dats), `curl` and `jq` for the API suite
-- A C compiler: go-nvml is cgo-only, and vet must reach the `gpu`-tagged files
 
 For the GPU-capable container build: Docker, and an NVIDIA GPU with drivers.
-
 ## Development Workflow
 
 1. Make your changes
-2. Run `CGO_ENABLED=1 go-toolchain --cgo`: mod tidy, vet, unit tests, the build, then the dats suite
+2. Run `go-toolchain`: mod tidy, vet, unit tests, the build, then the dats suite
 3. Push. CI runs the same command, and the default branch publishes the binary to buildhost.
 
 To run the API suite alone against an existing build:
@@ -72,7 +70,6 @@ The suite is sandboxed without network. A test can only reach its own server.
 ## Code Style
 
 - Standard Go formatting (`gofmt`). `go-toolchain` applies it and will rewrite your files
-- No runtime dependencies beyond `go-nvml` unless necessary (`testify` is test-only)
-- Thread safety: use `sync.RWMutex` for shared state
+- No cgo, and no new runtime dependencies unless necessary (`testify` is test-only)- Thread safety: use `sync.RWMutex` for shared state
 - Read system data from `/proc` using the `HOST_PROC` environment variable path
 - Never report a value you cannot measure. If a reading is unavailable, return an error from `Update` and leave the metric unregistered. A `0` is indistinguishable from a real zero.
