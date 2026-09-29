@@ -16,11 +16,9 @@ The container runs on port 3847. Tests use curl against the live API.
 
 ## Architecture
 
-Go-based system metrics API that collects hardware stats from Linux `/proc`, `/sys`, and NVIDIA NVML, exposing them as JSON with rich metadata
-(history, averages, standard deviation, ranges).
+Go-based system metrics API that collects hardware stats from Linux `/proc`, `/sys`, and `nvidia-smi`, exposing them as JSON with rich metadata (history, averages, standard deviation, ranges).
 
-Single runtime dependency: `github.com/NVIDIA/go-nvml` for GPU monitoring (`stretchr/testify` is test-only). Everything else uses the Go standard
-library.
+No cgo. GPU stats come from `nvidia-smi`, because go-toolchain type-checks for a target without cgo. `go-containers` is the one runtime dependency (`stretchr/testify` is test-only).
 
 ### Project Structure
 
@@ -38,8 +36,9 @@ internal/
     rate.go               # rateTracker: byte counters -> per-second rates
     cpu.go, ram.go, network.go, system.go, self.go
     disk.go, disk_stub.go # Filesystem + I/O (//go:build linux / !linux)
-    gpu.go, gpu_stub.go   # GPU via NVML (//go:build gpu / !gpu)
-    gpu_processes.go      # Per-process GPU use via NVML (//go:build gpu); feeds containers
+    smi_stream.go         # Long-running nvidia-smi children, restarted after a fixed delay
+    gpu.go                # GPU via a looping nvidia-smi --query-gpu
+    gpu_pmon.go           # Per-process GPU use: looping compute-apps query + pmon; feeds containers
     docker.go             # Docker Engine API client over the unix socket (stdlib only)
     containers.go         # containers/<name>/* and docker/containers, reconciled per tick
     docker_disk.go, docker_disk_stub.go # docker/disk/* statfs of DOCKER_ROOT_PATH (//go:build linux / !linux)
@@ -66,16 +65,11 @@ tests/                    # BATS integration tests
   through `sources/rate.go`, which drops (and logs) a backwards reading instead of underflowing the uint64 delta.
 - **Unique, non-nesting paths**: the registry panics at registration if a path repeats or nests under another (`disk/io` under `disk/io/read_rate`).
   The response is a tree keyed by path segments, so a collision would silently drop one metric.
-- **Unknown is not zero**: a reading the host cannot provide (unreadable meminfo, failed statfs, an NVML field the device lacks) is left unregistered
-  and its `Update` returns an error. Nothing invents a `0`.
-- **Dynamic metric sets**: containers come and go. `containers.go` registers a container's metrics when it first appears. It calls
-  `Registry.RemovePrefix` when the container stops or the daemon stops answering, because a stale last value reads as a live reading. The container
-  NAME is the path segment, so an all-digit name is skipped (the tree reads a numeric segment as an array index). Per-container GPU use comes from
-  `GPUProcessReader` (NVML process lists mapped through `docker top` host PIDs). It is registered only once work is attributed.
-  `containers/<name>/disk/used` (`SizeRw`) comes from a background `size=true` listing every `CONTAINER_DISK_INTERVAL`, fed once per refresh.
+- **Unknown is not zero**: a value the host cannot give stays unregistered, and its `Update` returns an error. Examples: unreadable meminfo, a failed statfs, a GPU field that `nvidia-smi` reports as `[N/A]`. Nothing invents a `0`.
+- **Dynamic metric sets**: containers come and go. `containers.go` registers a container's metrics when it first appears. It calls `Registry.RemovePrefix` when the container stops or the daemon stops answering, because a stale last value reads as a live reading. The container NAME is the path segment, so an all-digit name is skipped (the tree reads a numeric segment as an array index). Per-container GPU use comes from `GPUProcessReader`, which maps `nvidia-smi` process lists through `docker top` host PIDs. A container gets GPU metrics only when `nvidia-smi` attributes work to it. `containers/<name>/disk/used` (`SizeRw`) comes from a background `size=true` listing every `CONTAINER_DISK_INTERVAL`, fed once per refresh.
 - **`?history=N`** caps every history array in the response. Pollers use `history=0`.
-- **Optional GPU / OS portability**: `gpu.go` uses `//go:build gpu` (the Docker build passes `-tags gpu`); `disk.go` is `//go:build linux`. Stubs
-  cover the other cases.
+- **No process per tick**: `nvidia-smi` runs one time at startup to find the GPUs. After that, three long-running children stream every reading, and a tick reads their newest rows. Never add a per-tick `exec`.
+- **Optional GPU / OS portability**: GPU metrics register only when `nvidia-smi` answers at startup. `disk.go` is `//go:build linux`, with a stub for other targets.
 
 ### Adding New Metric Sources
 
@@ -138,7 +132,7 @@ Reference JSON files in `tests/` document the expected response shapes.
 
 ## Docker Notes
 
-Multi-stage build: Go 1.26 builder with `CGO_ENABLED=1` and `-tags gpu` (required for NVML), then NVIDIA CUDA 12.6.3 base runtime.
+Multi-stage build: Go 1.26 builder with `CGO_ENABLED=0`, then the NVIDIA CUDA 12.6.3 base runtime. The NVIDIA runtime mounts `nvidia-smi` because of `NVIDIA_DRIVER_CAPABILITIES=utility`.
 
 Container mounts `/proc` and `/mnt/user` as read-only at `/host/` prefix. The `HOST_PROC` environment variable points to `/host/proc`.
 
@@ -149,10 +143,7 @@ Memory limit is 64 MiB; typical usage is ~3.5 MiB.
 
 ## CI/CD
 
-Two GitHub Actions workflows run on every push:
-- `.github/workflows/go.yml` — Go unit tests via `go-toolchain` (vet, test, coverage, build). It runs with `cgo: true` and `CGO_ENABLED=1` in the job env, because go-nvml is cgo-only and the `gpu`-tagged files must be reachable by vet. Locally: `CGO_ENABLED=1 go-toolchain --cgo`.
-- `.github/workflows/ci.yml` — Docker build + BATS integration tests on every branch; publishes to GHCR (SHA + `latest` tags) only on the default
-  branch, since `latest` is one mutable tag
+`.github/workflows/go.yml` runs on every push: Go unit tests via `go-toolchain` (vet, test, coverage, build). Locally: `go-toolchain`.
 
 `go.yml`'s permissions block is load-bearing and must stay exactly as written: go-toolchain hard-fails without `contents: write` (dependency-graph
 submission), `deployments: write` + `artifact-metadata: write` (it registers each buildhost publish as a GitHub Deployment and on the org's linked

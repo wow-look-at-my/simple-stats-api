@@ -11,7 +11,7 @@
 
 For local Go development (optional):
 - Go 1.22+
-- NVIDIA GPU + NVML library (for GPU metrics)
+- NVIDIA GPU + `nvidia-smi` (for GPU metrics)
 
 ## Development Workflow
 
@@ -83,7 +83,7 @@ If your changes affect the response structure, update the reference JSON files i
 ## Code Style
 
 - Standard Go formatting (`gofmt`); `go-toolchain` applies it and will rewrite your files
-- No runtime dependencies beyond `go-nvml` unless necessary (`testify` is test-only)
+- No cgo, and no new runtime dependencies unless necessary (`testify` is test-only)
 - Thread safety: use `sync.RWMutex` for shared state
 - Read system data from `/proc` using the `HOST_PROC` environment variable path
 - Never report a value you could not measure. If a reading is unavailable, return an
