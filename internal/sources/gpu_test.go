@@ -141,7 +141,9 @@ func TestStreamSMIGivesEveryLine(t *testing.T) {
 	require.ErrorContains(t, err, "stream ended")
 	assert.Equal(t, []string{"a", "b"}, lines)
 
-	fail := func(context.Context, ...string) (io.Reader, func() error, error) { return nil, nil, errors.New("no binary") }
+	fail := func(context.Context, ...string) (io.Reader, func() error, error) {
+		return nil, nil, errors.New("no binary")
+	}
 	require.ErrorContains(t, streamSMI(context.Background(), fail, []string{"x"}, nil), "no binary")
 }
 
