@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wow-look-at-my/go-containers/set"
 	"stats-api/internal/metrics"
 )
 
@@ -152,10 +153,10 @@ func (s *GPUSource) Update(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("gpu: %w", err)
 	}
-	seen := map[int]bool{}
+	seen := set.New[int]()
 	var failed []string
 	for _, g := range readings {
-		seen[g.index] = true
+		seen.Add(g.index)
 		for _, m := range s.devices[g.index] {
 			if v := m.get(g); v != nil {
 				m.metric.UpdateValue(*v)
@@ -165,7 +166,7 @@ func (s *GPUSource) Update(ctx context.Context) error {
 		}
 	}
 	for idx := range s.devices {
-		if !seen[idx] {
+		if !seen.Contains(idx) {
 			failed = append(failed, fmt.Sprintf("gpu %d: missing from nvidia-smi output", idx))
 		}
 	}

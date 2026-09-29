@@ -130,13 +130,13 @@ All origins, methods, and headers are allowed.
 | `self/sys` | bytes | Total memory obtained from the OS |
 | `self/goroutines` | count | Number of running goroutines |
 
-GPU metrics are only present when NVIDIA GPUs are detected via NVML, and disk/network
+GPU metrics are only present when `nvidia-smi` reports NVIDIA GPUs at startup, and disk/network
 metrics require Linux. Numeric path segments (`cpu/cores/0`, `gpu/0`) become JSON arrays.
 
 Container metrics come from the Docker Engine API over `DOCKER_SOCKET`. The category is
 absent when the socket is not there. A container's metrics appear while it runs and are
-removed when it stops. Per-container GPU figures need NVML and appear only for a container
-whose processes NVML attributes GPU work to. A container whose name is all digits is skipped
+removed when it stops. Per-container GPU figures need `nvidia-smi` and appear only for a container
+whose processes `nvidia-smi` attributes GPU work to. A container whose name is all digits is skipped
 with a log line, because the response tree reads a numeric segment as an array index.
 
 `GET /api/v1/stats.json?history=N` caps every metric's `history` array at N samples. A client
@@ -163,7 +163,7 @@ just down     # Stop container
 **Unit tests** (Go):
 
 ```bash
-CGO_ENABLED=1 go-toolchain --cgo   # mod tidy, vet, tests with coverage, build (cgo on: go-nvml needs it)
+go-toolchain   # mod tidy, vet, tests with coverage, build
 ```
 
 **Integration tests** ([bats](https://github.com/bats-core/bats-core)) against the live API:
@@ -192,8 +192,8 @@ internal/
     disk.go / disk_stub.go   # Filesystem + I/O from /proc/diskstats (Linux only)
     network.go               # Network throughput from /proc/net/dev
     system.go                # Load average + uptime from /proc
-    gpu.go / gpu_stub.go     # NVIDIA GPU via NVML (build tag: gpu)
-    gpu_processes.go         # Per-process GPU use via NVML (build tag: gpu)
+    gpu.go                   # NVIDIA GPU via nvidia-smi
+    gpu_pmon.go              # Per-process GPU use via nvidia-smi
     docker.go                # Docker Engine API client over the unix socket
     containers.go            # Per-container metrics, reconciled every tick
     self.go                  # Go runtime stats
@@ -212,8 +212,8 @@ justfile                     # Task runner commands
 ## Docker
 
 The container uses a multi-stage build:
-1. **Builder**: `golang:1.26` compiles the binary with CGO and `-tags gpu`
-2. **Runtime**: `nvidia/cuda:12.6.3-base-ubuntu24.04` for NVML support
+1. **Builder**: `golang:1.26` compiles a static binary (`CGO_ENABLED=0`)
+2. **Runtime**: `nvidia/cuda:12.6.3-base-ubuntu24.04`. The NVIDIA runtime mounts `nvidia-smi` into it
 
 ### Volumes
 
