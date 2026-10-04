@@ -5,14 +5,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-just build       # Build Docker container
-just up          # Build, test, and deploy (includes restart)
-just test        # Run bats tests (requires running container)
-just logs        # Follow container logs
-just down        # Stop container
+go-toolchain                       # mod tidy, vet, unit tests, build, then the dats suite
+dats test dats                     # the API suite alone, against build/stats-api
 ```
 
-The container runs on port 3847. Tests use curl against the live API.
+The server listens on port 3847 by default. The dats suite starts the built binary itself, on a private port per test. No container is needed to build or test. The default branch publishes the binary to buildhost through go-toolchain's autorelease.
 
 ## Architecture
 
@@ -54,6 +51,14 @@ MetricSource.register(new MySource());
 
 ## Testing
 
+Go unit tests cover the metrics, API, and sources packages. Run with `go-toolchain` (handles mod tidy, vet, test, coverage, and build).
+
+`api/tree_test.go` renders the data and the schema from one tree and walks the
+response against it, so a category that appears in one and not the other fails the
+build (the schema closes objects with `additionalProperties: false`).
+
+`dats/api.dats` is the HTTP contract. It covers health, the schema, the sampling block, every host category's fields and value types, and the schema covering every category the response returns. It also covers redirects, 404, CORS, the `history` cap, and the containers category being absent without a daemon socket. Each test runs `dats/with-server.sh <port> '<command>'`. That script starts `build/stats-api` on the port with `SAMPLE_INTERVAL=0.2`, waits for health, runs the command with `BASE_URL` set, and stops the server. Give every new test its own port. The suite is sandboxed with `network: false`. A test can only reach its own loopback server. Container metrics cannot be exercised there: that path is the fake-daemon unit test in `internal/sources/containers_test.go`.
+
 BATS integration tests run against the live container. They validate:
 - Health and schema endpoints
 - Stats response structure (schema link, sampling metadata, metrics)
@@ -63,4 +68,13 @@ BATS integration tests run against the live container. They validate:
 
 ## Docker Notes
 
-Container mounts `/proc` and `/mnt/user` as read-only at `/host/` prefix. GPU access requires NVIDIA runtime. The `HOST_PROC` environment variable points to `/host/proc`.
+Container mounts `/proc`, `/mnt/user` and the Docker socket as read-only at `/host/` prefix. GPU access requires NVIDIA runtime. The `HOST_PROC` environment variable points to `/host/proc`.
+
+GPU access uses `docker-compose.override.yml` which adds the NVIDIA device reservation. Memory limit is 64 MiB.
+
+## CI/CD
+
+One workflow, `.github/workflows/go.yml`, runs `go-toolchain` on every push: vet, unit tests with coverage, the build, and the dats suite. Locally: `go-toolchain`. On the default branch go-toolchain's autorelease publishes the binary to buildhost.
+`go.yml`'s permissions block is load-bearing and must stay exactly as written: go-toolchain hard-fails without `contents: write` (dependency-graph
+submission), `deployments: write` + `artifact-metadata: write` (it registers each buildhost publish as a GitHub Deployment and on the org's linked
+artifacts page), or `checks: read` + `actions: read` (its all-builds guard).
