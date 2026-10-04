@@ -100,8 +100,9 @@ func parseCPUTimes(fields []string) (idle, total uint64, ok bool) {
 	return idle, total, true
 }
 
-// usageFromDelta returns busy percent since the previous reading and updates prev.
-// It returns nil without a previous reading, or when the jiffy counters went backwards.
+// usageFromDelta returns busy percent since the reading and updates prev. It
+// returns nil without a previous reading, or when the jiffy counters went
+// backwards.
 func usageFromDelta(idle, total uint64, prev *cpuTimes) *float64 {
 	var pct *float64
 	if prev.set && idle >= prev.idle && total >= prev.total {
