@@ -15,8 +15,8 @@ type rateTracker struct {
 }
 
 // rate records a counter reading taken at now and returns the rate since the
-// previous reading. ok is false without a previous reading, and when the
-// counter went backwards: the uint64 subtraction would underflow into a spike.
+// reading. ok is false without a previous reading, and when the counter went
+// backwards: the uint64 subtraction would underflow into a spike.
 func (t *rateTracker) rate(cur uint64, now time.Time) (float64, bool) {
 	prev, last := t.prev, t.last
 	t.prev, t.last = cur, now

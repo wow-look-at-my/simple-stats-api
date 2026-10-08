@@ -1,8 +1,6 @@
 # simple-stats-api
 
-A lightweight Go-based system metrics API that collects hardware stats from Linux systems and exposes them as JSON. Monitors CPU (aggregate +
-per-core), RAM + swap, disk usage + I/O, network throughput, system load + uptime, NVIDIA GPUs, and its own runtime, with built-in history tracking,
-averages, standard deviation, and range metadata.
+A lightweight Go-based system metrics API that collects hardware stats from Linux systems and exposes them as JSON. Monitors CPU (aggregate + per-core), RAM + swap, disk usage + I/O, network throughput, system load + uptime, NVIDIA GPUs, and its own runtime, with built-in history tracking. This is averages, standard deviation, and range metadata.
 
 A single static binary with a ~3.5 MiB memory footprint.
 
@@ -17,7 +15,7 @@ curl -fSL "https://dl.pazer.build/simple-stats-api?os=linux&arch=amd64" -o stats
 DISK_PATH=/ ./stats-api
 ```
 
-The API is available at `http://localhost:3847`. The buildhost binary is built without cgo. GPU metrics come from `nvidia-smi`; the Docker image below mounts it.
+The API is available at `http://localhost:3847`. The buildhost binary is built without cgo. GPU metrics come from `nvidia-smi`. The Docker image below mounts it.
 
 ## API
 
@@ -144,9 +142,7 @@ Container metrics come from the Docker Engine API over `DOCKER_SOCKET`. The cate
 
 `GET /api/v1/stats.json?history=N` caps every metric's `history` array at N samples. A client that polls every second uses `history=0` for the current values alone.
 
-A metric the host cannot report is **left out** of the response rather than sent as
-`0` — an absent `ram/total` or `gpu/0/fan_speed` means "not measurable here", never
-"zero". Read the schema endpoint to see what the running instance actually exposes.
+A metric the host cannot report is **left out** of the response rather than sent as `0`. This is an absent `ram/total` or `gpu/0/fan_speed` means "not measurable here", not "zero". Read the schema endpoint to see what the running instance actually exposes.
 
 ## Development
 
@@ -229,8 +225,7 @@ services:
               capabilities: [gpu]
 ```
 
-CI removes this file before starting the container since GitHub Actions runners don't have NVIDIA drivers. Without it, the container runs normally but
-GPU metrics are not collected.
+CI removes this file before starting the container since GitHub Actions runners do not have NVIDIA drivers. Without it, the container runs normally but GPU metrics are not collected.
 
 ### Environment Variables
 
