@@ -1,7 +1,5 @@
 #!/bin/bash
-# Start the built stats-api on port $1, run the rest of the arguments as one
-# shell command with PORT set, then stop the server. Every test gets its own
-# port, so tests never share a process. Bash only: no curl, no jq.
+# Start the built stats-api on port $1, run the rest of the arguments as one shell command with PORT set.
 set -eu
 port=$1
 shift
