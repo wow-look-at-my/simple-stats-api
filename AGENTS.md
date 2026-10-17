@@ -108,11 +108,13 @@ Go unit tests cover the metrics, API, and sources packages. Run with `go-toolcha
 
 `api/tree_test.go` renders the data and the schema from one tree. It walks the response against it, so a category that appears in one and not the other fails the build (the schema closes objects with `additionalProperties: false`).
 
-`dats/api.dats` is the HTTP contract. It covers health, the schema, the sampling block, every host category's fields and value types, and the schema covering every category the response returns. It also covers redirects, 404, CORS, the `history` cap, and the containers category being absent without a daemon socket. Each test runs `dats/with-server.sh <port> '<command>'`. That script starts `build/stats-api` on the port with `SAMPLE_INTERVAL=0.2`, waits for health, runs the command with `BASE_URL` set, and stops the server. Give every new test its own port. The suite is sandboxed with `network: false`. A test can only reach its own loopback server. Container metrics cannot be exercised there: that path is the fake-daemon unit test in `internal/sources/containers_test.go`.
+`dats/api.dats` is the HTTP contract. It covers health, the schema, the sampling block, every host category's fields and value types, and the schema covering every category the response returns. It also covers redirects, 404, CORS, the `history` cap, and the containers category being absent without a daemon socket. Each test runs `dats/with-server.sh <port> '<command>'`. That script starts `build/stats-api` on the port with `SAMPLE_INTERVAL=0.2`, waits for health, runs the command with `BASE_URL` set, and stops the server. Give every new test its own port.
+
+The suite is sandboxed with `network: false`. A test can only reach its own loopback server. Container metrics cannot be exercised there: that path is the fake-daemon unit test in `internal/sources/containers_test.go`.
 
 ## Docker Notes
 
-`docker-compose.yml` is the GPU-capable deployment: a Go 1.26 builder with `CGO_ENABLED=0`, then the NVIDIA CUDA 12.6.3 base runtime. The NVIDIA runtime mounts `nvidia-smi` because of `NVIDIA_DRIVER_CAPABILITIES=utility`. The buildhost binary is built by go-toolchain without cgo. Container mounts `/proc`, `/mnt/user` and the Docker socket as read-only at `/host/` prefix. The `HOST_PROC` environment variable points to `/host/proc`.
+`docker-compose.yml` is the GPU-capable deployment: a Go 1.26 builder with `CGO_ENABLED=0`, then the NVIDIA CUDA 12.6.3 base runtime. The NVIDIA runtime mounts `nvidia-smi` because of `NVIDIA_DRIVER_CAPABILITIES=utility`. Go-toolchain without cgo builds the buildhost binary. Container mounts `/proc`, `/mnt/user` and the Docker socket as read-only at `/host/` prefix. The `HOST_PROC` environment variable points to `/host/proc`.
 
 GPU access uses `docker-compose.override.yml` which adds the NVIDIA device reservation. Memory limit is 64 MiB. Typical usage is ~3.5 MiB.
 

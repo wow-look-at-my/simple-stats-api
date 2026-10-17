@@ -155,7 +155,7 @@ go-toolchain                       # mod tidy, vet, unit tests with coverage, bu
 dats test dats                     # the API suite alone, against build/stats-api
 ```
 
-The API suite in `dats/api.dats` starts the built binary on a private port per test and checks the HTTP contract with `curl` and `jq`. No container is involved. Container metrics need a Docker daemon, which a sandboxed test never has. That path is covered by the fake-daemon unit test in `internal/sources`.
+The API suite in `dats/api.dats` starts the built binary on a private port per test and checks the HTTP contract with `curl` and `jq`. No container is involved. Container metrics need a Docker daemon, which a sandboxed test never has. The fake-daemon unit test in `internal/sources` covers that path.
 ### Project Structure
 
 ```
@@ -213,7 +213,7 @@ The container uses a multi-stage build:
 
 ### GPU Support
 
-NVIDIA GPU metrics are enabled by default via `docker-compose.override.yml`, which adds the GPU device reservation. The override file contents:
+Default via `docker-compose.override.yml` enables NVIDIA GPU metrics, which adds the GPU device reservation. The override file contents:
 
 ```yaml
 services:
