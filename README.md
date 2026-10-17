@@ -142,6 +142,8 @@ Container metrics come from the Docker Engine API over `DOCKER_SOCKET`. The cate
 
 `GET /api/v1/stats.json?history=N` caps every metric's `history` array at N samples. A client that polls every second uses `history=0` for the current values alone.
 
+`?categories=cpu,ram,disk,network,gpu` keeps only those top-level categories. A host with many containers otherwise sends the whole `containers` tree on every read.
+
 A metric the host cannot report is **left out** of the response rather than sent as `0`. This is an absent `ram/total` or `gpu/0/fan_speed` means "not measurable here", not "zero". Read the schema endpoint to see what the running instance actually exposes.
 
 ## Development

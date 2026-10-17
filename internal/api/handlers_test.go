@@ -144,3 +144,27 @@ func TestWriteJSONSetsContentLength(t *testing.T) {
 	writeJSON(w, map[string]int{"a": 1})
 	assert.Equal(t, strconv.Itoa(w.Body.Len()), w.Header().Get("Content-Length"))
 }
+
+func TestStatsHandlerCategories(t *testing.T) {
+	a, reg := testAPI()
+	reg.NewVariable("cpu/percent", metrics.ValueTypePercent, nil).UpdateValue(10)
+	reg.NewVariable("ram/percent", metrics.ValueTypePercent, nil).UpdateValue(20)
+	reg.NewVariable("containers/big/cpu", metrics.ValueTypePercent, nil).UpdateValue(30)
+
+	get := func(query string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		a.Stats(w, httptest.NewRequest(http.MethodGet, "/api/v1/stats.json"+query, nil))
+		return w
+	}
+	w := get("?categories=cpu,ram,gpu")
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp StatsResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Contains(t, resp.Metrics, "cpu")
+	assert.Contains(t, resp.Metrics, "ram")
+	assert.NotContains(t, resp.Metrics, "containers", "an unnamed category must be left out")
+	assert.NotContains(t, resp.Metrics, "gpu", "a named category the host does not report stays absent")
+
+	assert.Equal(t, http.StatusBadRequest, get("?categories=").Code, "an empty filter is a 400, not an empty document")
+	assert.Equal(t, http.StatusBadRequest, get("?categories=,").Code)
+}

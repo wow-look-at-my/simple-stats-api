@@ -126,3 +126,19 @@ tests:
 			0: ^0$
 			1: ^0$
 			2: Container metrics disabled: docker socket /nonexistent
+
+	- desc: categories=a,b keeps only those top-level categories
+	  cmd: dats/with-server.sh 38485 'r=$(dats/get.sh $PORT "/api/v1/stats.json?history=0&categories=cpu,ram"); echo "$r" | grep -c "\"cpu\":{"; echo "$r" | grep -c "\"ram\":{"; echo "$r" | grep -c "\"network\":{"; true'
+	  exit: 0
+	  outputs:
+		stdout:
+			0: ^1$
+			1: ^1$
+			2: ^0$
+
+	- desc: an empty categories filter is a 400
+	  cmd: dats/with-server.sh 38486 'dats/get.sh $PORT "/api/v1/stats.json?categories=" | head -1'
+	  exit: 0
+	  outputs:
+		stdout:
+			0: ^HTTP/1.0 400
