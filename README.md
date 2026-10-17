@@ -142,6 +142,8 @@ Container metrics come from the Docker Engine API over `DOCKER_SOCKET`. The cate
 
 `GET /api/v1/stats.json?history=N` caps every metric's `history` array at N samples. A client that polls every second uses `history=0` for the current values alone.
 
+`?categories=cpu,ram,disk,network,gpu` keeps only those top-level categories. A host with many containers otherwise sends the whole `containers` tree on every read.
+
 A metric the host cannot report is **left out** of the response rather than sent as `0`. This is an absent `ram/total` or `gpu/0/fan_speed` means "not measurable here", not "zero". Read the schema endpoint to see what the running instance actually exposes.
 
 ## Development
@@ -153,7 +155,7 @@ go-toolchain                       # mod tidy, vet, unit tests with coverage, bu
 dats test dats                     # the API suite alone, against build/stats-api
 ```
 
-The API suite in `dats/api.dats` starts the built binary on a private port per test and checks the HTTP contract with `curl` and `jq`. No container is involved. Container metrics need a Docker daemon, which a sandboxed test never has. That path is covered by the fake-daemon unit test in `internal/sources`.
+The API suite in `dats/api.dats` starts the built binary on a private port per test and checks the HTTP contract with `curl` and `jq`. No container is involved. Container metrics need a Docker daemon, which a sandboxed test never has. The fake-daemon unit test in `internal/sources` covers that path.
 ### Project Structure
 
 ```
@@ -211,7 +213,7 @@ The container uses a multi-stage build:
 
 ### GPU Support
 
-NVIDIA GPU metrics are enabled by default via `docker-compose.override.yml`, which adds the GPU device reservation. The override file contents:
+Default via `docker-compose.override.yml` enables NVIDIA GPU metrics, which adds the GPU device reservation. The override file contents:
 
 ```yaml
 services:

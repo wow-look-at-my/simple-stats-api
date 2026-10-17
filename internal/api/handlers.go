@@ -2,9 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"stats-api/internal/metrics"
@@ -31,6 +33,7 @@ func (a *API) Health(w http.ResponseWriter, r *http.Request) {
 
 // Stats returns all metrics with sampling metadata. The optional `history`
 // query parameter caps every metric's history array, so a poller can skip the window it already holds.
+// The optional `categories` parameter (cpu,ram,...) keeps only those top-level categories. A category the host does not report is absent.
 func (a *API) Stats(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "max-age=1")
 	cfg := a.reg.Config()
@@ -43,6 +46,16 @@ func (a *API) Stats(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		historyCap = n
+	}
+
+	all := a.reg.AllMetrics()
+	if raw, ok := r.URL.Query()["categories"]; ok {
+		keep, err := parseCategories(raw)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		all = filterCategories(all, keep)
 	}
 
 	var lastSampleTime *string
@@ -58,7 +71,7 @@ func (a *API) Stats(w http.ResponseWriter, r *http.Request) {
 			LastSampleTime:  lastSampleTime,
 			MaxHistorySize:  cfg.HistorySize,
 		},
-		Metrics: buildNestedMetrics(a.reg.AllMetrics(), historyCap),
+		Metrics: buildNestedMetrics(all, historyCap),
 	}
 	writeJSON(w, resp)
 }
@@ -99,4 +112,32 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	// A write failure means the client went away. The status is already committed.
 	_, _ = w.Write(body)
+}
+
+// parseCategories reads the comma-separated `categories` values into a set.
+func parseCategories(raw []string) (map[string]bool, error) {
+	keep := map[string]bool{}
+	for _, val := range raw {
+		for _, name := range strings.Split(val, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				keep[name] = true
+			}
+		}
+	}
+	if len(keep) == 0 {
+		return nil, errors.New("categories must name at least one category")
+	}
+	return keep, nil
+}
+
+// filterCategories keeps the metrics whose first path segment is in keep.
+func filterCategories(all []metrics.Metric, keep map[string]bool) []metrics.Metric {
+	out := make([]metrics.Metric, 0, len(all))
+	for _, m := range all {
+		category, _, _ := strings.Cut(m.Path(), "/")
+		if keep[category] {
+			out = append(out, m)
+		}
+	}
+	return out
 }
