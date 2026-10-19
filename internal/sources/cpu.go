@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 type cpuTimes struct {
@@ -36,6 +36,8 @@ func NewCPUSource(reg *metrics.Registry, procPath string, coreCount int) *CPUSou
 
 	s.aggregate = reg.NewVariable("cpu/percent", metrics.ValueTypePercent, &metrics.Range{0, float64(coreCount) * 100}).
 		WithDescription("Aggregate CPU usage across all cores")
+	reg.NewConstant("cpu/count", float64(coreCount), metrics.ValueTypeCount, nil).
+		WithDescription("Logical CPUs. cpu/percent reaches 100 per CPU")
 
 	for i := range s.cores {
 		s.cores[i] = reg.NewVariable("cpu/cores/"+strconv.Itoa(i)+"/percent", metrics.ValueTypePercent, &metrics.Range{0, 100}).

@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
-	"stats-api/internal/api"
-	"stats-api/internal/metrics"
-	"stats-api/internal/sources"
+	"github.com/wow-look-at-my/simple-stats-api/internal/api"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/sources"
 )
 
 const defaultPort = "3847"
