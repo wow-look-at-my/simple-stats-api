@@ -21,6 +21,10 @@ No cgo. GPU stats come from `nvidia-smi`, because go-toolchain type-checks for a
 
 ```
 cmd/stats-api/main.go     # Entry point, env config, graceful shutdown
+cpusample/                # PUBLIC library: host load + process-tree CPU for schedulers (go-jobserver imports it)
+  sampler.go              # Sampler.Sample(roots) -> Reading; process table from /proc or ps
+  host.go                 # HostReader: /proc/stat counters -> busy CPUs, CPU count, runnable
+  remote.go               # HostReader over a running stats-api's stats.json
 internal/
   metrics/                # Core metrics framework
     types.go              # Metric, ValueType (+Unit), Range, MetricJSON
