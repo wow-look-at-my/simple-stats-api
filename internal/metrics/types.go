@@ -10,6 +10,7 @@ const (
 	ValueTypeSeconds     ValueType = "seconds"
 	ValueTypeCelsius     ValueType = "celsius"
 	ValueTypeCount       ValueType = "count"
+	ValueTypePerSec      ValueType = "per_sec"
 )
 
 // AllValueTypes lists every valid value type, used to build the schema enum.
@@ -20,6 +21,7 @@ var AllValueTypes = []ValueType{
 	ValueTypeSeconds,
 	ValueTypeCelsius,
 	ValueTypeCount,
+	ValueTypePerSec,
 }
 
 // Unit returns a short, ASCII-only unit string for the value type.
@@ -35,6 +37,8 @@ func (vt ValueType) Unit() string {
 		return "s"
 	case ValueTypeCelsius:
 		return "C"
+	case ValueTypePerSec:
+		return "/s"
 	default:
 		return ""
 	}

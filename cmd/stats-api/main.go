@@ -45,7 +45,7 @@ func main() {
 	manager.Register(sources.NewRAMSource(reg, procPath))
 	manager.Register(sources.NewDiskSource(reg, procPath, mountPath))
 	manager.Register(sources.NewNetworkSource(reg, procPath))
-	manager.Register(sources.NewSystemSource(reg, procPath))
+	manager.Register(sources.NewSystemSource(reg, procPath, runtime.NumCPU()))
 	manager.Register(sources.NewSelfSource(reg))
 
 	gpuCleanup, gpuProcs, _ := sources.InitGPUSources(reg, manager)
