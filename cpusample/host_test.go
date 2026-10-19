@@ -3,6 +3,7 @@ package cpusample
 import (
 	"math"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
