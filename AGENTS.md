@@ -90,7 +90,7 @@ Register in `cmd/stats-api/main.go`: `manager.Register(sources.NewMySource(reg))
 
 ### Metric Types
 
-- `ValueTypePercent`, `ValueTypeBytes`, `ValueTypeBytesPerSec`, `ValueTypeSeconds`, `ValueTypeCelsius`, `ValueTypeCount` (see `AllValueTypes`. Each maps to a short `unit` via `ValueType.Unit()`)
+- `ValueTypePercent`, `ValueTypeBytes`, `ValueTypeBytesPerSec`, `ValueTypeSeconds`, `ValueTypeCelsius`, `ValueTypeCount`, `ValueTypePerSec` (see `AllValueTypes`. Each maps to a short `unit` via `ValueType.Unit()`)
 - `RangePossible` defines min/max bounds. If set, `percent` is auto-calculated
 - History size and tick interval come from `metrics.Config` (env: `HISTORY_SIZE`, `SAMPLE_INTERVAL`)
 

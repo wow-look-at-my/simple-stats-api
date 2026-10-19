@@ -59,7 +59,7 @@ The API is available at `http://localhost:3847`. The buildhost binary is built w
     "disk": { "percent": { }, "used": { }, "total": { },
               "io": { "read_rate": { }, "write_rate": { }, "read_1m": { }, "write_1m": { } } },
     "network": { "rx_rate": { }, "tx_rate": { } },
-    "system": { "load": { "1m": { }, "5m": { }, "15m": { } }, "uptime": { } },
+    "system": { "load": { "1m": { }, "1m_per_core": { }, "5m": { }, "15m": { } }, "context_switches": { }, "uptime": { } },
     "gpu": [{ "utilization": { }, "vram": { }, "temperature": { }, "fan_speed": { } }],
     "self": { "heap_alloc": { }, "sys": { }, "goroutines": { } }
   }
@@ -112,6 +112,8 @@ All origins, methods, and headers are allowed.
 | `network/rx_rate` | bytes_per_sec | Network receive throughput |
 | `network/tx_rate` | bytes_per_sec | Network transmit throughput |
 | `system/load/{1m,5m,15m}` | count | Load average |
+| `system/load/1m_per_core` | count | 1-minute load divided by the core count. Above 1, tasks wait for a CPU |
+| `system/context_switches` | per_sec | Context switches per second, from `ctxt` in `/proc/stat` |
 | `system/uptime` | seconds | Time since boot |
 | `gpu/{n}/utilization` | percent | GPU core utilization |
 | `gpu/{n}/vram` | bytes | GPU VRAM usage |
@@ -174,7 +176,7 @@ internal/
     ram.go                   # Memory + swap from /proc/meminfo
     disk.go / disk_stub.go   # Filesystem + I/O from /proc/diskstats (Linux only)
     network.go               # Network throughput from /proc/net/dev
-    system.go                # Load average + uptime from /proc
+    system.go                # Load average, context switches + uptime from /proc
     smi_stream.go            # Long-running nvidia-smi children
     gpu.go                   # NVIDIA GPU via a looping nvidia-smi query
     gpu_pmon.go              # Per-process GPU use via nvidia-smi
