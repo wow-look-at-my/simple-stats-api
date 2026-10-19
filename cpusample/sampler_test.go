@@ -53,7 +53,7 @@ func TestParsePSReadsTheTable(t *testing.T) {
 }
 
 func TestProcIndexTreeCoversDescendantsAndTheProcessGroup(t *testing.T) {
-	index := newProcIndex([]Proc{
+	index := NewProcIndex([]Proc{
 		{PID: 10, PPID: 1, PGID: 10, Name: "worker"},
 		{PID: 11, PPID: 10, PGID: 10, Name: "child"},
 		{PID: 12, PPID: 11, PGID: 12, Name: "grandchild"},
@@ -61,7 +61,7 @@ func TestProcIndexTreeCoversDescendantsAndTheProcessGroup(t *testing.T) {
 		{PID: 14, PPID: 1, PGID: 14, Name: "stranger"},
 	})
 	var ids []int
-	for _, p := range index.tree(10) {
+	for _, p := range index.Tree(10) {
 		ids = append(ids, p.PID)
 	}
 	assert.Equal(t, []int{10, 11, 12, 13}, ids)

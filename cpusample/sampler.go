@@ -228,15 +228,15 @@ func isDigits(text string) bool {
 	return true
 }
 
-// A procIndex makes process-tree lookups cheap within one snapshot.
-type procIndex struct {
+// A ProcIndex makes process-tree lookups cheap within one snapshot.
+type ProcIndex struct {
 	children map[int][]int
 	group    map[int][]Proc
 	byPID    map[int]Proc
 }
 
-func newProcIndex(procs []Proc) *procIndex {
-	x := &procIndex{
+func NewProcIndex(procs []Proc) *ProcIndex {
+	x := &ProcIndex{
 		children: make(map[int][]int, len(procs)),
 		group:    make(map[int][]Proc, len(procs)),
 		byPID:    make(map[int]Proc, len(procs)),
@@ -249,11 +249,11 @@ func newProcIndex(procs []Proc) *procIndex {
 	return x
 }
 
-// tree returns the processes belonging to the tree rooted at root: the root
+// Tree returns the processes belonging to the tree rooted at root: the root
 // itself, every descendant of it, and every process in its process group.
 // Descendants cover a child that changed its own group; the group covers a
 // descendant that was reparented away.
-func (x *procIndex) tree(root int) []Proc {
+func (x *ProcIndex) Tree(root int) []Proc {
 	seen := set.Of[int](root)
 	out := make([]Proc, 0, 4)
 	if p, ok := x.byPID[root]; ok {
@@ -365,10 +365,10 @@ func (s *Sampler) Sample(roots map[string]int) Reading {
 		// The table misses other PID namespaces and processes that start and end between samples, so it is only the fallback.
 		r.HostBusy = float64(host) / float64(time.Second) / seconds
 	}
-	index := newProcIndex(procs)
+	index := NewProcIndex(procs)
 	for id, root := range roots {
 		var used time.Duration
-		for _, p := range index.tree(root) {
+		for _, p := range index.Tree(root) {
 			used += delta[p.PID]
 		}
 		r.Jobs[id] = float64(used) / float64(time.Second) / seconds
