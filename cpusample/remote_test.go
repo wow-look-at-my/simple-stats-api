@@ -1,6 +1,7 @@
 package cpusample
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -28,14 +29,25 @@ func statsServer(t *testing.T, status int, body string) (*remoteReader, *string)
 	return rr, &query
 }
 
-func statsDoc(last time.Time, metrics string) string {
-	return fmt.Sprintf(`{"sampling":{"intervalSeconds":1,"lastSampleTime":%q},"metrics":{%s}}`, last.Format(time.RFC3339Nano), metrics)
+type obj = map[string]any
+
+func statsDoc(t *testing.T, last time.Time, metrics obj) string {
+	t.Helper()
+	b, err := json.Marshal(obj{
+		"sampling": obj{"intervalSeconds": 1, "lastSampleTime": last.Format(time.RFC3339Nano)},
+		"metrics":  metrics,
+	})
+	require.NoError(t, err)
+	return string(b)
 }
 
-const fullMetrics = `"cpu":{"percent":{"value":250},"count":{"value":4}},"system":{"procs_running":{"value":6}}`
+var fullMetrics = obj{
+	"cpu":    obj{"percent": obj{"value": 250}, "count": obj{"value": 4}},
+	"system": obj{"procs_running": obj{"value": 6}},
+}
 
 func TestRemoteReaderReadsTheHostLoad(t *testing.T) {
-	rr, query := statsServer(t, http.StatusOK, statsDoc(remoteNow.Add(-time.Second), fullMetrics))
+	rr, query := statsServer(t, http.StatusOK, statsDoc(t, remoteNow.Add(-time.Second), fullMetrics))
 	h, err := rr.ReadHost()
 	require.NoError(t, err)
 	assert.Equal(t, HostReading{Busy: 2.5, CPUs: 4, Runnable: 5, OK: true}, h, "250% over 4 CPUs is 2.5 busy; the server's own read is not runnable work")
@@ -43,13 +55,13 @@ func TestRemoteReaderReadsTheHostLoad(t *testing.T) {
 }
 
 func TestRemoteReaderRefusesAStaleSample(t *testing.T) {
-	rr, _ := statsServer(t, http.StatusOK, statsDoc(remoteNow.Add(-10*time.Second), fullMetrics))
+	rr, _ := statsServer(t, http.StatusOK, statsDoc(t, remoteNow.Add(-10*time.Second), fullMetrics))
 	_, err := rr.ReadHost()
 	assert.ErrorContains(t, err, "took its last sample 10s ago", "a stuck server must not read as a quiet host")
 }
 
 func TestRemoteReaderNamesAMissingMetric(t *testing.T) {
-	rr, _ := statsServer(t, http.StatusOK, statsDoc(remoteNow, `"cpu":{"percent":{"value":250}},"system":{}`))
+	rr, _ := statsServer(t, http.StatusOK, statsDoc(t, remoteNow, obj{"cpu": obj{"percent": obj{"value": 250}}, "system": obj{}}))
 	_, err := rr.ReadHost()
 	assert.ErrorContains(t, err, "needs a newer simple-stats-api")
 }
@@ -62,7 +74,7 @@ func TestRemoteReaderReportsAFailedAnswer(t *testing.T) {
 
 // A remote host feeds the sampler like the local counters do, and the process trees still come from this host.
 func TestRemoteSamplerFillsTheHostFields(t *testing.T) {
-	rr, _ := statsServer(t, http.StatusOK, statsDoc(remoteNow, fullMetrics))
+	rr, _ := statsServer(t, http.StatusOK, statsDoc(t, remoteNow, fullMetrics))
 	s := &Sampler{Procs: failingSource{}, Host: rr}
 	r := s.Sample(nil)
 	assert.True(t, r.HostOK)

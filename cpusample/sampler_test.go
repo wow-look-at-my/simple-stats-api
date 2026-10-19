@@ -82,8 +82,7 @@ func (s *scriptedSource) Procs() ([]Proc, error) {
 	return out, nil
 }
 
-// failingSource stands in for a host with no process source.
-// testClock is a clock the test moves by hand.
+// failingSource stands in for a host with no process source. testClock is a clock the test moves by hand.
 type testClock struct{ at time.Time }
 
 func (c *testClock) now() time.Time      { return c.at }

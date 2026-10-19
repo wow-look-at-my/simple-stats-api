@@ -40,13 +40,6 @@ func (h *scriptedHost) set(share float64) {
 	h.share = share
 }
 
-// setRunning sets how many tasks want a CPU, not counting the reader.
-func (h *scriptedHost) setRunning(n int) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.running = n
-}
-
 // snapshotHost serves fixed host reads in order, then the last one again.
 type snapshotHost struct {
 	reads []HostStat
