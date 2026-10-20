@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // valueTypeEnum is the list of valid valueType strings, derived from the

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // SystemSource reports OS-level stats: load average, context switches and uptime.
@@ -21,6 +21,7 @@ type SystemSource struct {
 	load15    *metrics.VariableMetric
 	ctxt      *metrics.VariableMetric
 	ctxtRate  rateTracker
+	running   *metrics.VariableMetric
 	uptime    *metrics.VariableMetric
 	now       func() time.Time
 }
@@ -38,6 +39,8 @@ func NewSystemSource(reg *metrics.Registry, procPath string, coreCount int) *Sys
 			WithDescription("1-minute load average divided by the core count. Above 1, tasks wait for a CPU"),
 		ctxt: reg.NewVariable("system/context_switches", metrics.ValueTypePerSec, nil).
 			WithDescription("Context switches per second, from the ctxt counter in /proc/stat"),
+		running: reg.NewVariable("system/procs_running", metrics.ValueTypeCount, nil).
+			WithDescription("Tasks that wanted a CPU at the sample, this reader included, from procs_running in /proc/stat"),
 		load5: reg.NewVariable("system/load/5m", metrics.ValueTypeCount, nil).
 			WithDescription("5-minute load average"),
 		load15: reg.NewVariable("system/load/15m", metrics.ValueTypeCount, nil).
@@ -61,10 +64,11 @@ func (s *SystemSource) Update(ctx context.Context) error {
 	s.load5.UpdateValue(parseFloat(fields[1]))
 	s.load15.UpdateValue(parseFloat(fields[2]))
 
-	ctxt, err := readCtxt(s.procPath + "/stat")
+	ctxt, running, err := readStatCounters(s.procPath + "/stat")
 	if err != nil {
 		return err
 	}
+	s.running.UpdateValue(float64(running))
 	if rate, ok := s.ctxtRate.rate(ctxt, s.now()); ok {
 		s.ctxt.UpdateValue(rate)
 	}
@@ -83,23 +87,38 @@ func (s *SystemSource) Update(ctx context.Context) error {
 
 func (s *SystemSource) Close() error { return nil }
 
-// readCtxt returns the ctxt counter of a /proc/stat file: the context switches since boot.
-func readCtxt(path string) (uint64, error) {
+// readStatCounters returns values of a /proc/stat file: ctxt, the context switches since boot, and procs_running.
+func readStatCounters(path string) (ctxt uint64, running int, err error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
+	seenCtxt, seenRunning := false, false
 	for _, line := range strings.Split(string(data), "\n") {
 		f := strings.Fields(line)
-		if len(f) == 2 && f[0] == "ctxt" {
-			n, err := strconv.ParseUint(f[1], 10, 64)
-			if err != nil {
-				return 0, fmt.Errorf("%s: ctxt %q: %w", path, f[1], err)
+		if len(f) != 2 {
+			continue
+		}
+		switch f[0] {
+		case "ctxt":
+			if ctxt, err = strconv.ParseUint(f[1], 10, 64); err != nil {
+				return 0, 0, fmt.Errorf("%s: ctxt %q: %w", path, f[1], err)
 			}
-			return n, nil
+			seenCtxt = true
+		case "procs_running":
+			if running, err = strconv.Atoi(f[1]); err != nil || running < 0 {
+				return 0, 0, fmt.Errorf("%s: procs_running %q is not a count", path, f[1])
+			}
+			seenRunning = true
 		}
 	}
-	return 0, fmt.Errorf("%s: no ctxt line", path)
+	if !seenCtxt {
+		return 0, 0, fmt.Errorf("%s: no ctxt line", path)
+	}
+	if !seenRunning {
+		return 0, 0, fmt.Errorf("%s: no procs_running line", path)
+	}
+	return ctxt, running, nil
 }
 
 func parseFloat(s string) float64 {

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/wow-look-at-my/go-containers/set"
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // GPUProcessUsage is a process's share of the GPUs, keyed by host PID.

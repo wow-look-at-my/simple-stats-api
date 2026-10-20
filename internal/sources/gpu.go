@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // GPU readings come from nvidia-smi, so the binary needs no cgo and no build tag.

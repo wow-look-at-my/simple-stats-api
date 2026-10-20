@@ -1,4 +1,4 @@
-module stats-api
+module github.com/wow-look-at-my/simple-stats-api
 
 go 1.26
 

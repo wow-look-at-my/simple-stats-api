@@ -4,7 +4,7 @@ import (
 	"context"
 	"runtime"
 
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // SelfSource reports this process's own runtime stats.

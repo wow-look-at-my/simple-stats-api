@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // Source is the interface for metric collectors.

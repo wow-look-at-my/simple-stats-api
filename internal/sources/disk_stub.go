@@ -5,7 +5,7 @@ package sources
 import (
 	"context"
 
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // DiskSource is a no-op stub on non-Linux platforms.

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // virtualIfacePrefixes are interface name prefixes excluded from totals.

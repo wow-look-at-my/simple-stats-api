@@ -52,6 +52,8 @@ tests:
 			- '"valueType":"bytes_per_sec"'
 			- '"load":{"15m":{'
 			- '"1m_per_core":{'
+			- '"procs_running":{'
+			- '"count":{'
 			- '"context_switches":{'
 			- '"valueType":"per_sec","unit":"/s"'
 			- '"uptime":{'

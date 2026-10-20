@@ -114,6 +114,8 @@ All origins, methods, and headers are allowed.
 | `system/load/{1m,5m,15m}` | count | Load average |
 | `system/load/1m_per_core` | count | 1-minute load divided by the core count. Above 1, tasks wait for a CPU |
 | `system/context_switches` | per_sec | Context switches per second, from `ctxt` in `/proc/stat` |
+| `system/procs_running` | count | Tasks that wanted a CPU at the sample, this reader included |
+| `cpu/count` | count | Logical CPUs. `cpu/percent` reaches 100 per CPU |
 | `system/uptime` | seconds | Time since boot |
 | `gpu/{n}/utilization` | percent | GPU core utilization |
 | `gpu/{n}/vram` | bytes | GPU VRAM usage |
@@ -147,6 +149,13 @@ Container metrics come from the Docker Engine API over `DOCKER_SOCKET`. The cate
 `?categories=cpu,ram,disk,network,gpu` keeps only those top-level categories. A host with many containers otherwise sends the whole `containers` tree on every read.
 
 A metric the host cannot report is **left out** of the response rather than sent as `0`. This is an absent `ram/total` or `gpu/0/fan_speed` means "not measurable here", not "zero". Read the schema endpoint to see what the running instance actually exposes.
+
+## Go library: `cpusample`
+
+A scheduler that needs CPU readings imports `github.com/wow-look-at-my/simple-stats-api/cpusample` instead of reading `/proc` itself. [go-jobserver](https://github.com/wow-look-at-my/go-jobserver) does. `Sampler.Sample(roots)` returns one `Reading`: the host's busy CPUs, CPU count and runnable tasks, and the CPU of each process tree in `roots`.
+
+- `NewSampler()` reads this host: `/proc/stat` and the process table (`/proc`, or `ps` where there is no `/proc`).
+- `NewRemoteSampler(url)` reads the host load from a running stats-api instead, so a scheduler and a dashboard show the same numbers. Process trees still come from the caller's host, because a PID only means something in the caller's PID namespace.
 
 ## Development
 

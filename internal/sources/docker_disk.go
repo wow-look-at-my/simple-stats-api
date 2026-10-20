@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"syscall"
 
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // DockerDiskSource reports the filesystem that holds Docker's data root.

@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // nodeKind classifies a tree node. A numeric path segment forms an array element.

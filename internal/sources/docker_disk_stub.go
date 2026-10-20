@@ -5,7 +5,7 @@ package sources
 import (
 	"context"
 
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // DockerDiskSource is a no-op stub on non-Linux platforms.

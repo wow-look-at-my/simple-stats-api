@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/wow-look-at-my/go-containers/set"
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // RAMSource collects memory and swap usage from /proc/meminfo.

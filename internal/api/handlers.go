@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // StatsResponse is the top-level response for /api/v1/stats.json.

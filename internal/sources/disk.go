@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 const sectorSize = 512
