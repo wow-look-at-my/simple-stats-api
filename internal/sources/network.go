@@ -14,7 +14,9 @@ import (
 // virtualIfacePrefixes are interface name prefixes excluded from totals.
 var virtualIfacePrefixes = []string{"veth", "docker", "br-", "virbr", "tun", "tap", "vnet", "bond", "dummy"}
 
-// NetworkSource sums physical-interface throughput from /proc/net/dev.
+// NetworkSource sums physical-interface throughput from /proc/1/net/dev. The
+// file of PID 1 shows the namespace of the procfs owner. A container with the
+// host /proc at HOST_PROC thus reads the host network, not its own.
 type NetworkSource struct {
 	procPath string
 	rxRate   *metrics.VariableMetric
@@ -41,7 +43,7 @@ func NewNetworkSource(reg *metrics.Registry, procPath string) *NetworkSource {
 }
 
 func (s *NetworkSource) Update(ctx context.Context) error {
-	f, err := os.Open(s.procPath + "/net/dev")
+	f, err := os.Open(s.procPath + "/1/net/dev")
 	if err != nil {
 		return err
 	}

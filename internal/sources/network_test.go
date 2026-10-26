@@ -13,8 +13,8 @@ import (
 
 func writeNetDev(t *testing.T, dir, content string) {
 	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "net"), 0755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "net", "dev"), []byte(content), 0644))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "1", "net"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "1", "net", "dev"), []byte(content), 0644))
 }
 
 func TestNetworkSourceRates(t *testing.T) {
