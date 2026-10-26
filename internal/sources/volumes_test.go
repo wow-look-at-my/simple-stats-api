@@ -4,10 +4,10 @@ package sources
 
 import (
 	"context"
+	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"strings"
-	"golang.org/x/sys/unix"
 	"testing"
 	"time"
 
