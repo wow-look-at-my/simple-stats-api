@@ -4,6 +4,7 @@ package sources
 
 import (
 	"context"
+	"crypto/rand"
 	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
@@ -22,6 +23,15 @@ func blocksOf(t *testing.T, path string) uint64 {
 	var st unix.Stat_t
 	require.NoError(t, unix.Lstat(path, &st))
 	return uint64(st.Blocks) * 512
+}
+
+// randomBytes does not compress, so a compressing filesystem still stores all of it.
+func randomBytes(t *testing.T, n int) []byte {
+	t.Helper()
+	b := make([]byte, n)
+	_, err := rand.Read(b)
+	require.NoError(t, err)
+	return b
 }
 
 func volumePaths(reg *metrics.Registry) []string {
@@ -88,7 +98,7 @@ func TestVolumesSource(t *testing.T) {
 	for _, name := range []string{"ws-one", "ws-two", "123"} {
 		require.NoError(t, os.MkdirAll(filepath.Join(vols, name, "_data"), 0o755))
 	}
-	require.NoError(t, os.WriteFile(filepath.Join(vols, "ws-one", "_data", "f"), make([]byte, 64<<10), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(vols, "ws-one", "_data", "f"), randomBytes(t, 64<<10), 0o644))
 	// Docker keeps these beside the volumes. Neither is a volume.
 	require.NoError(t, os.WriteFile(filepath.Join(vols, "metadata.db"), []byte("db"), 0o644))
 	require.NoError(t, os.Mkdir(filepath.Join(vols, "no-data"), 0o755))
