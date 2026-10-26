@@ -18,14 +18,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/wow-look-at-my/go-containers/set"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // DefaultVolumeDiskInterval is how often the volume sizes refresh.
 const DefaultVolumeDiskInterval = 60 * time.Second
 
-// volumeWalkWorkers bounds the directories read at the same time. A walk waits
-// on the disk, not the CPU, so the bound is above the core count.
+// volumeWalkWorkers is above the core count: a walk waits on the disk.
 const volumeWalkWorkers = 32
 
 // VolumesSource reports the disk use of each Docker volume under the data root.
@@ -205,7 +205,7 @@ type usageWalk struct {
 	total atomic.Uint64
 
 	mu    sync.Mutex
-	links map[[2]uint64]struct{}
+	links set.Set[[2]uint64]
 	err   error
 }
 
@@ -216,7 +216,7 @@ func diskUsage(root string, sem chan struct{}) (uint64, error) {
 	if err := unix.Lstat(root, &st); err != nil {
 		return 0, err
 	}
-	w := &usageWalk{sem: sem, links: map[[2]uint64]struct{}{}}
+	w := &usageWalk{sem: sem, links: set.New[[2]uint64]()}
 	w.add(&st)
 	w.dir(root)
 	w.wg.Wait()
@@ -230,10 +230,9 @@ func (w *usageWalk) add(st *unix.Stat_t) {
 	if uint64(st.Nlink) > 1 && st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		key := [2]uint64{uint64(st.Dev), st.Ino}
 		w.mu.Lock()
-		_, seen := w.links[key]
-		w.links[key] = struct{}{}
+		first := w.links.Add(key)
 		w.mu.Unlock()
-		if seen {
+		if !first {
 			return
 		}
 	}
