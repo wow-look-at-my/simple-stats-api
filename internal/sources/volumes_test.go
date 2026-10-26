@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
+	"golang.org/x/sys/unix"
 	"testing"
 	"time"
 
@@ -19,8 +19,8 @@ import (
 // blocksOf is what `du` charges for one path.
 func blocksOf(t *testing.T, path string) uint64 {
 	t.Helper()
-	var st syscall.Stat_t
-	require.NoError(t, syscall.Lstat(path, &st))
+	var st unix.Stat_t
+	require.NoError(t, unix.Lstat(path, &st))
 	return uint64(st.Blocks) * 512
 }
 

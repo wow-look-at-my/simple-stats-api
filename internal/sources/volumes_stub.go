@@ -1,5 +1,7 @@
 //go:build !linux
 
+// VolumesSource is a no-op on platforms without the Linux statfs and fstatat calls.
+
 package sources
 
 import (

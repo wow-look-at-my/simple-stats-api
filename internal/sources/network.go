@@ -1,3 +1,5 @@
+// virtualIfacePrefixes are interface name prefixes excluded from totals.
+
 package sources
 
 import (

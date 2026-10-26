@@ -1,5 +1,7 @@
 //go:build linux
 
+// VolumesSource sizes each Docker volume with a parallel walk, as `du -s` does.
+
 package sources
 
 import (
@@ -13,7 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
+	"golang.org/x/sys/unix"
 	"time"
 
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
@@ -210,8 +212,8 @@ type usageWalk struct {
 // diskUsage walks root. Directories go to new goroutines while sem has room,
 // and the caller reads them itself when it is full.
 func diskUsage(root string, sem chan struct{}) (uint64, error) {
-	var st syscall.Stat_t
-	if err := syscall.Lstat(root, &st); err != nil {
+	var st unix.Stat_t
+	if err := unix.Lstat(root, &st); err != nil {
 		return 0, err
 	}
 	w := &usageWalk{sem: sem, links: map[[2]uint64]struct{}{}}
@@ -224,8 +226,8 @@ func diskUsage(root string, sem chan struct{}) (uint64, error) {
 	return w.total.Load(), nil
 }
 
-func (w *usageWalk) add(st *syscall.Stat_t) {
-	if st.Nlink > 1 && st.Mode&syscall.S_IFMT != syscall.S_IFDIR {
+func (w *usageWalk) add(st *unix.Stat_t) {
+	if uint64(st.Nlink) > 1 && st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		key := [2]uint64{uint64(st.Dev), st.Ino}
 		w.mu.Lock()
 		_, seen := w.links[key]
@@ -240,7 +242,7 @@ func (w *usageWalk) add(st *syscall.Stat_t) {
 
 func (w *usageWalk) fail(path string, err error) {
 	// A file that a container deletes during the walk is not an error.
-	if errors.Is(err, syscall.ENOENT) {
+	if errors.Is(err, unix.ENOENT) {
 		return
 	}
 	w.mu.Lock()
@@ -268,13 +270,13 @@ func (w *usageWalk) dir(path string) {
 	fd := int(f.Fd())
 	var subdirs []string
 	for _, n := range names {
-		var st syscall.Stat_t
-		if err := syscall.Fstatat(fd, n, &st, syscall.AT_SYMLINK_NOFOLLOW); err != nil {
+		var st unix.Stat_t
+		if err := unix.Fstatat(fd, n, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 			w.fail(filepath.Join(path, n), err)
 			continue
 		}
 		w.add(&st)
-		if st.Mode&syscall.S_IFMT == syscall.S_IFDIR {
+		if st.Mode&unix.S_IFMT == unix.S_IFDIR {
 			subdirs = append(subdirs, filepath.Join(path, n))
 		}
 	}

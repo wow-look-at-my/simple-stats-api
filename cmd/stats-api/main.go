@@ -1,3 +1,5 @@
+// Without the daemon socket the containers category is absent, and the log says why.
+
 package main
 
 import (
