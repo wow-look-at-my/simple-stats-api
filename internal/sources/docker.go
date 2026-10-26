@@ -1,3 +1,5 @@
+// dockerClient talks to the Docker Engine API over a unix socket with the standard library only.
+
 package sources
 
 import (

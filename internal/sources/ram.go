@@ -1,3 +1,5 @@
+// RAMSource collects memory and swap usage from /proc/meminfo.
+
 package sources
 
 import (

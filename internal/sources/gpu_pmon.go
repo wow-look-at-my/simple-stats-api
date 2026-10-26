@@ -1,3 +1,5 @@
+// The field order here is the column order onAppsLine reads.
+
 package sources
 
 import (

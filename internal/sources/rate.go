@@ -1,3 +1,5 @@
+// rateTracker turns a monotonic byte counter into a throughput rate.
+
 package sources
 
 import (

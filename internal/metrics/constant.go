@@ -1,3 +1,5 @@
+// ConstantMetric is a metric whose value never changes (e.g. total RAM).
+
 package metrics
 
 // ConstantMetric is a metric whose value never changes (e.g. total RAM).

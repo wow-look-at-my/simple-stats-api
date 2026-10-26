@@ -1,3 +1,5 @@
+// StatsResponse is the top-level response for /api/v1/stats.json.
+
 package api
 
 import (

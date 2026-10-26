@@ -1,3 +1,5 @@
+// remoteTimeout bounds one read of a remote stats-api, so a hung server cannot hold up a scheduler tick.
+
 package cpusample
 
 import (

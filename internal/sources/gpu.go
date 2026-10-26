@@ -1,3 +1,5 @@
+// GPU readings come from nvidia-smi, so the binary needs no cgo and no build tag.
+
 package sources
 
 import (

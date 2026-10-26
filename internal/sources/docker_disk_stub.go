@@ -1,5 +1,7 @@
 //go:build !linux
 
+// DockerDiskSource is a no-op stub on non-Linux platforms.
+
 package sources
 
 import (

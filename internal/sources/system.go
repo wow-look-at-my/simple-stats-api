@@ -1,3 +1,5 @@
+// SystemSource reports OS-level stats: load average, context switches and uptime.
+
 package sources
 
 import (

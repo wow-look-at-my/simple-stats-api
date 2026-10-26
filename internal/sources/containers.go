@@ -1,3 +1,5 @@
+// GPUProcessUsage is a process's share of the GPUs, keyed by host PID.
+
 package sources
 
 import (

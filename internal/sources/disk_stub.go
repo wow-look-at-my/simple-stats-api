@@ -1,5 +1,7 @@
 //go:build !linux
 
+// DiskSource is a no-op stub on non-Linux platforms.
+
 package sources
 
 import (

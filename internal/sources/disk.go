@@ -1,5 +1,7 @@
 //go:build linux
 
+// Whole devices only: a partition repeats its parent's sectors and would double-count.
+
 package sources
 
 import (

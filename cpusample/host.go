@@ -1,3 +1,5 @@
+// A HostReading is the whole host's load at one read.
+
 package cpusample
 
 import (

@@ -1,3 +1,5 @@
+// ValueType describes the kind of quantity a metric holds.
+
 package metrics
 
 // ValueType describes the kind of quantity a metric holds. It drives Unit and the schema enum.

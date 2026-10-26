@@ -1,3 +1,5 @@
+// CPUSource collects aggregate and per-core CPU usage from /proc/stat.
+
 package sources
 
 import (

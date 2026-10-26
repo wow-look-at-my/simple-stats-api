@@ -1,5 +1,7 @@
 //go:build linux
 
+// DockerDiskSource reports the filesystem that holds Docker's data root.
+
 package sources
 
 import (

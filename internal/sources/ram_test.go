@@ -1,5 +1,7 @@
 package sources
 
+import _ "embed"
+
 import (
 	"context"
 	"os"
@@ -12,12 +14,7 @@ import (
 
 func TestRAMSourceUpdate(t *testing.T) {
 	dir := t.TempDir()
-	meminfo := `MemTotal:        8000000 kB
-MemFree:         2000000 kB
-MemAvailable:    4000000 kB
-SwapTotal:       1000000 kB
-SwapFree:         600000 kB
-`
+	meminfo := testRAMSourceUpdateYml
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "meminfo"), []byte(meminfo), 0644))
 
 	reg := testRegistry()
@@ -108,7 +105,7 @@ func TestRAMSourceOmitsAbsentTotals(t *testing.T) {
 func TestRAMSourceKeepsZeroSwapTotal(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "meminfo"),
-		[]byte("MemTotal:        8000000 kB\nMemAvailable:    4000000 kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n"), 0644))
+		[]byte(testRAMSourceKeepsZeroSwapTotalYml), 0644))
 
 	reg := testRegistry()
 	NewRAMSource(reg, dir)
@@ -121,3 +118,9 @@ func TestRAMSourceKeepsZeroSwapTotal(t *testing.T) {
 	}
 	assert.True(t, found, "ram/swap_total must be registered when swap is off")
 }
+
+//go:embed testdata/test-ram-source-update.yml
+var testRAMSourceUpdateYml string
+
+//go:embed testdata/test-ram-source-keeps-zero-swap-total.yml
+var testRAMSourceKeepsZeroSwapTotalYml string

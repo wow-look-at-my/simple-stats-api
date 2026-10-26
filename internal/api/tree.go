@@ -1,3 +1,5 @@
+// nodeKind classifies a tree node.
+
 package api
 
 import (

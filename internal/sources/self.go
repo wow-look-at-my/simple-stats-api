@@ -1,3 +1,5 @@
+// SelfSource reports this process's own runtime stats.
+
 package sources
 
 import (
