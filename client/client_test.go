@@ -14,7 +14,7 @@ import (
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
-// serve runs the real handler, so the test proves the two ends agree.
+// serve runs the real handler, so the test proves both ends agree.
 func serve(t *testing.T, reg *metrics.Registry) *client.Client {
 	t.Helper()
 	srv := httptest.NewServer(api.NewRouter(reg))
@@ -75,10 +75,12 @@ func TestFetchHonorsTheOptions(t *testing.T) {
 
 func TestFetchFailures(t *testing.T) {
 	for name, h := range map[string]http.HandlerFunc{
-		"status":   func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) },
-		"json":     func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("not json")) },
-		"scalar":   func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"metrics":{"cpu":5}}`)) },
-		"badleaf":  func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"metrics":{"cpu":{"valueType":"x","value":"high"}}}`)) },
+		"status": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) },
+		"json":   func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("not json")) },
+		"scalar": func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"metrics":{"cpu":5}}`)) },
+		"badleaf": func(w http.ResponseWriter, _ *http.Request) {
+			w.Write([]byte(`{"metrics":{"cpu":{"valueType":"x","value":"high"}}}`))
+		},
 		"badarray": func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"metrics":{"gpu":[5]}}`)) },
 	} {
 		srv := httptest.NewServer(h)

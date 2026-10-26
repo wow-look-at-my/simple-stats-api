@@ -1,3 +1,5 @@
+// The server registers its metrics under these paths, and a reader looks them up by the same names.
+
 package client
 
 import "strconv"
@@ -57,7 +59,7 @@ func GPUMetric(gpu int, field string) string { return "gpu/" + strconv.Itoa(gpu)
 
 // ContainerPaths names the metrics of one container.
 type ContainerPaths struct {
-	Prefix, CPUPercent, RAMUsed, RAMPercent, Pids                            string
+	Prefix, CPUPercent, RAMUsed, RAMPercent, Pids                           string
 	RxRate, TxRate, DiskReadRate, DiskWriteRate, DiskUsed, GPUUtil, GPUVRAM string
 }
 

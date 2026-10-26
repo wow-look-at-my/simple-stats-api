@@ -1,3 +1,5 @@
+// DefaultTimeout bounds one read when New gets no http.Client.
+
 package client
 
 import (
