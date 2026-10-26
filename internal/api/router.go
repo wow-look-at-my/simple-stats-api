@@ -1,3 +1,5 @@
+// API holds the dependencies shared by the HTTP handlers.
+
 package api
 
 import (

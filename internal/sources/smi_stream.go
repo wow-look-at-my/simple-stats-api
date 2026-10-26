@@ -1,3 +1,5 @@
+// smiRestart is the fixed delay before a dead nvidia-smi child starts again.
+
 package sources
 
 import (

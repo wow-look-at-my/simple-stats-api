@@ -1,3 +1,5 @@
+// virtualIfacePrefixes are interface name prefixes excluded from totals.
+
 package sources
 
 import (
@@ -8,13 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 // virtualIfacePrefixes are interface name prefixes excluded from totals.
 var virtualIfacePrefixes = []string{"veth", "docker", "br-", "virbr", "tun", "tap", "vnet", "bond", "dummy"}
 
-// NetworkSource sums physical-interface throughput from /proc/net/dev.
+// NetworkSource sums physical-interface throughput in the procfs owner's network.
 type NetworkSource struct {
 	procPath string
 	rxRate   *metrics.VariableMetric
@@ -33,15 +36,16 @@ func NewNetworkSource(reg *metrics.Registry, procPath string) *NetworkSource {
 		rxTracker: rateTracker{name: "network/rx_rate", fallback: interval},
 		txTracker: rateTracker{name: "network/tx_rate", fallback: interval},
 		clock:     time.Now,
-		rxRate: reg.NewVariable("network/rx_rate", metrics.ValueTypeBytesPerSec, nil).
+		rxRate: reg.NewVariable(client.NetworkRxRate, metrics.ValueTypeBytesPerSec, nil).
 			WithDescription("Network receive throughput"),
-		txRate: reg.NewVariable("network/tx_rate", metrics.ValueTypeBytesPerSec, nil).
+		txRate: reg.NewVariable(client.NetworkTxRate, metrics.ValueTypeBytesPerSec, nil).
 			WithDescription("Network transmit throughput"),
 	}
 }
 
 func (s *NetworkSource) Update(ctx context.Context) error {
-	f, err := os.Open(s.procPath + "/net/dev")
+	// PID 1 is the procfs owner, so a mounted host /proc gives the host network.
+	f, err := os.Open(s.procPath + "/1/net/dev")
 	if err != nil {
 		return err
 	}

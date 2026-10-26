@@ -1,3 +1,5 @@
+// valueTypeEnum is the list of valid valueType strings, derived from the metrics package so the schema can never drift from the code.
+
 package api
 
 import (

@@ -1,3 +1,5 @@
+// DefaultHistorySize is the sample count retained when no size is given.
+
 package metrics
 
 import "math"

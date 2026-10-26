@@ -1,5 +1,7 @@
 //go:build linux
 
+// DockerDiskSource reports the filesystem that holds Docker's data root.
+
 package sources
 
 import (
@@ -7,6 +9,7 @@ import (
 	"fmt"
 	"syscall"
 
+	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
@@ -39,11 +42,11 @@ func (s *DockerDiskSource) Update(_ context.Context) error {
 	}
 	used := total - stat.Bfree*uint64(stat.Bsize)
 	if s.used == nil {
-		s.reg.NewConstant("docker/disk/total", float64(total), metrics.ValueTypeBytes, nil).
+		s.reg.NewConstant(client.DockerDiskTotal, float64(total), metrics.ValueTypeBytes, nil).
 			WithDescription("Capacity of the filesystem that holds Docker's data root")
-		s.used = s.reg.NewVariable("docker/disk/used", metrics.ValueTypeBytes, nil).
+		s.used = s.reg.NewVariable(client.DockerDiskUsed, metrics.ValueTypeBytes, nil).
 			WithDescription("Used space on the filesystem that holds Docker's data root")
-		s.percent = s.reg.NewVariable("docker/disk/percent", metrics.ValueTypePercent, &metrics.Range{0, 100}).
+		s.percent = s.reg.NewVariable(client.DockerDiskPercent, metrics.ValueTypePercent, &metrics.Range{0, 100}).
 			WithDescription("Usage percentage of the filesystem that holds Docker's data root")
 	}
 	s.used.UpdateValue(float64(used))

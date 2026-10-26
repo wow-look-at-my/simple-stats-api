@@ -1,3 +1,5 @@
+// RAMSource collects memory and swap usage from /proc/meminfo.
+
 package sources
 
 import (
@@ -10,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/wow-look-at-my/go-containers/set"
+	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
@@ -24,11 +27,11 @@ type RAMSource struct {
 // NewRAMSource registers memory metrics. Totals are read at startup only.
 func NewRAMSource(reg *metrics.Registry, procPath string) *RAMSource {
 	s := &RAMSource{procPath: procPath}
-	s.percent = reg.NewVariable("ram/percent", metrics.ValueTypePercent, &metrics.Range{0, 100}).
+	s.percent = reg.NewVariable(client.RAMPercent, metrics.ValueTypePercent, &metrics.Range{0, 100}).
 		WithDescription("Memory usage percentage")
-	s.used = reg.NewVariable("ram/used", metrics.ValueTypeBytes, nil).
+	s.used = reg.NewVariable(client.RAMUsed, metrics.ValueTypeBytes, nil).
 		WithDescription("Used memory (MemTotal - MemAvailable)")
-	s.swapUsed = reg.NewVariable("ram/swap_used", metrics.ValueTypeBytes, nil).
+	s.swapUsed = reg.NewVariable(client.RAMSwapUsed, metrics.ValueTypeBytes, nil).
 		WithDescription("Used swap (SwapTotal - SwapFree)")
 
 	// Totals are constants. An unreadable meminfo must leave them absent, never frozen at a made-up value.
@@ -38,14 +41,14 @@ func NewRAMSource(reg *metrics.Registry, procPath string) *RAMSource {
 		return s
 	}
 	if total, ok := info["MemTotal"]; ok {
-		reg.NewConstant("ram/total", float64(total), metrics.ValueTypeBytes, nil).
+		reg.NewConstant(client.RAMTotal, float64(total), metrics.ValueTypeBytes, nil).
 			WithDescription("Total physical memory")
 	} else {
 		log.Print("ram: meminfo has no MemTotal; ram/total will not be reported")
 	}
 	// SwapTotal is present and empty with swap off. That is a real reading; only an absent key means unknown.
 	if swap, ok := info["SwapTotal"]; ok {
-		reg.NewConstant("ram/swap_total", float64(swap), metrics.ValueTypeBytes, nil).
+		reg.NewConstant(client.RAMSwapTotal, float64(swap), metrics.ValueTypeBytes, nil).
 			WithDescription("Total swap space")
 	} else {
 		log.Print("ram: meminfo has no SwapTotal; ram/swap_total will not be reported")

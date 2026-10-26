@@ -1,3 +1,5 @@
+// GPUProcessUsage is a process's share of the GPUs, keyed by host PID.
+
 package sources
 
 import (
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/wow-look-at-my/go-containers/set"
+	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
@@ -104,7 +107,7 @@ func NewContainersSource(reg *metrics.Registry, socketPath string, cpuCount int,
 		diskInterval: diskInterval,
 		spawn:        func(f func()) { go f() },
 	}
-	s.running = reg.NewVariable("docker/containers", metrics.ValueTypeCount, nil).
+	s.running = reg.NewVariable(client.DockerContainers, metrics.ValueTypeCount, nil).
 		WithDescription("Running containers reported by the Docker daemon")
 	return s, nil
 }
@@ -116,10 +119,10 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 	if err != nil {
 		// The daemon is unreachable: every container figure is now unknown.
 		for id, cm := range s.byID {
-			s.reg.RemovePrefix("containers/" + cm.name)
+			s.reg.RemovePrefix(client.Container(cm.name).Prefix)
 			delete(s.byID, id)
 		}
-		s.reg.RemovePrefix("docker/containers")
+		s.reg.RemovePrefix(client.DockerContainers)
 		s.running = nil
 		s.sizeMu.Lock()
 		s.sizeDone, s.sizeStarted = nil, time.Time{}
@@ -127,7 +130,7 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 		return fmt.Errorf("docker: list containers: %w", err)
 	}
 	if s.running == nil {
-		s.running = s.reg.NewVariable("docker/containers", metrics.ValueTypeCount, nil).
+		s.running = s.reg.NewVariable(client.DockerContainers, metrics.ValueTypeCount, nil).
 			WithDescription("Running containers reported by the Docker daemon")
 	}
 
@@ -148,7 +151,7 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 	}
 	for id, cm := range s.byID {
 		if !seen.Contains(id) {
-			s.reg.RemovePrefix("containers/" + cm.name)
+			s.reg.RemovePrefix(client.Container(cm.name).Prefix)
 			delete(s.byID, id)
 		}
 	}
@@ -212,12 +215,12 @@ func (s *ContainersSource) applySizes() error {
 		size, ok := r.sizes[cm.id]
 		if r.err == nil && ok {
 			if cm.diskUsed == nil {
-				cm.diskUsed = s.reg.NewVariable("containers/"+cm.name+"/disk/used", metrics.ValueTypeBytes, nil).
+				cm.diskUsed = s.reg.NewVariable(client.Container(cm.name).DiskUsed, metrics.ValueTypeBytes, nil).
 					WithDescription("Size of the container's writable layer")
 			}
 			cm.diskUsed.UpdateValue(float64(size))
 		} else if cm.diskUsed != nil {
-			s.reg.RemovePrefix("containers/" + cm.name + "/disk/used")
+			s.reg.RemovePrefix(client.Container(cm.name).DiskUsed)
 			cm.diskUsed = nil
 		}
 	}
@@ -249,30 +252,30 @@ func (s *ContainersSource) startSizeRefresh(ctx context.Context, now time.Time) 
 }
 
 func (s *ContainersSource) register(id, name string) *containerMetrics {
-	p := "containers/" + name
+	cp := client.Container(name)
 	cm := &containerMetrics{
 		id:   id,
 		name: name,
-		rx:   rateTracker{name: p + "/network/rx_rate", fallback: s.interval},
-		tx:   rateTracker{name: p + "/network/tx_rate", fallback: s.interval},
-		rd:   rateTracker{name: p + "/disk/io/read_rate", fallback: s.interval},
-		wr:   rateTracker{name: p + "/disk/io/write_rate", fallback: s.interval},
+		rx:   rateTracker{name: cp.RxRate, fallback: s.interval},
+		tx:   rateTracker{name: cp.TxRate, fallback: s.interval},
+		rd:   rateTracker{name: cp.DiskReadRate, fallback: s.interval},
+		wr:   rateTracker{name: cp.DiskWriteRate, fallback: s.interval},
 	}
-	cm.cpu = s.reg.NewVariable(p+"/cpu/percent", metrics.ValueTypePercent, &metrics.Range{0, float64(s.cpuCount) * 100}).
+	cm.cpu = s.reg.NewVariable(cp.CPUPercent, metrics.ValueTypePercent, &metrics.Range{0, float64(s.cpuCount) * 100}).
 		WithDescription("Container CPU usage across all host cores")
-	cm.ramUsed = s.reg.NewVariable(p+"/ram/used", metrics.ValueTypeBytes, nil).
+	cm.ramUsed = s.reg.NewVariable(cp.RAMUsed, metrics.ValueTypeBytes, nil).
 		WithDescription("Container memory in use, excluding page cache")
-	cm.ramPct = s.reg.NewVariable(p+"/ram/percent", metrics.ValueTypePercent, &metrics.Range{0, 100}).
+	cm.ramPct = s.reg.NewVariable(cp.RAMPercent, metrics.ValueTypePercent, &metrics.Range{0, 100}).
 		WithDescription("Container memory in use as a share of its limit")
-	cm.pids = s.reg.NewVariable(p+"/pids", metrics.ValueTypeCount, nil).
+	cm.pids = s.reg.NewVariable(cp.Pids, metrics.ValueTypeCount, nil).
 		WithDescription("Processes in the container")
-	cm.rxRate = s.reg.NewVariable(p+"/network/rx_rate", metrics.ValueTypeBytesPerSec, nil).
+	cm.rxRate = s.reg.NewVariable(cp.RxRate, metrics.ValueTypeBytesPerSec, nil).
 		WithDescription("Container network receive throughput")
-	cm.txRate = s.reg.NewVariable(p+"/network/tx_rate", metrics.ValueTypeBytesPerSec, nil).
+	cm.txRate = s.reg.NewVariable(cp.TxRate, metrics.ValueTypeBytesPerSec, nil).
 		WithDescription("Container network transmit throughput")
-	cm.readRate = s.reg.NewVariable(p+"/disk/io/read_rate", metrics.ValueTypeBytesPerSec, nil).
+	cm.readRate = s.reg.NewVariable(cp.DiskReadRate, metrics.ValueTypeBytesPerSec, nil).
 		WithDescription("Container block device read throughput")
-	cm.writeRate = s.reg.NewVariable(p+"/disk/io/write_rate", metrics.ValueTypeBytesPerSec, nil).
+	cm.writeRate = s.reg.NewVariable(cp.DiskWriteRate, metrics.ValueTypeBytesPerSec, nil).
 		WithDescription("Container block device write throughput")
 	return cm
 }
@@ -330,11 +333,11 @@ func (s *ContainersSource) sample(ctx context.Context, cm *containerMetrics, now
 			}
 		}
 		if hit {
-			p := "containers/" + cm.name
+			cp := client.Container(cm.name)
 			if cm.gpuUtil == nil {
-				cm.gpuUtil = s.reg.NewVariable(p+"/gpu/utilization", metrics.ValueTypePercent, &metrics.Range{0, 100}).
+				cm.gpuUtil = s.reg.NewVariable(cp.GPUUtil, metrics.ValueTypePercent, &metrics.Range{0, 100}).
 					WithDescription("GPU utilization of this container's processes")
-				cm.gpuVRAM = s.reg.NewVariable(p+"/gpu/vram", metrics.ValueTypeBytes, nil).
+				cm.gpuVRAM = s.reg.NewVariable(cp.GPUVRAM, metrics.ValueTypeBytes, nil).
 					WithDescription("GPU memory held by this container's processes")
 			}
 			cm.gpuUtil.UpdateValue(sm)

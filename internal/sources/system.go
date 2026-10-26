@@ -1,3 +1,5 @@
+// SystemSource reports OS-level stats: load average, context switches and uptime.
+
 package sources
 
 import (
@@ -8,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
@@ -33,19 +36,19 @@ func NewSystemSource(reg *metrics.Registry, procPath string, coreCount int) *Sys
 		coreCount: coreCount,
 		now:       time.Now,
 		ctxtRate:  rateTracker{name: "system/context_switches", fallback: 1},
-		load1: reg.NewVariable("system/load/1m", metrics.ValueTypeCount, nil).
+		load1: reg.NewVariable(client.SystemLoad1m, metrics.ValueTypeCount, nil).
 			WithDescription("1-minute load average"),
-		load1Core: reg.NewVariable("system/load/1m_per_core", metrics.ValueTypeCount, nil).
+		load1Core: reg.NewVariable(client.SystemLoad1mCore, metrics.ValueTypeCount, nil).
 			WithDescription("1-minute load average divided by the core count. Above 1, tasks wait for a CPU"),
-		ctxt: reg.NewVariable("system/context_switches", metrics.ValueTypePerSec, nil).
+		ctxt: reg.NewVariable(client.SystemCtxt, metrics.ValueTypePerSec, nil).
 			WithDescription("Context switches per second, from the ctxt counter in /proc/stat"),
-		running: reg.NewVariable("system/procs_running", metrics.ValueTypeCount, nil).
+		running: reg.NewVariable(client.SystemRunning, metrics.ValueTypeCount, nil).
 			WithDescription("Tasks that wanted a CPU at the sample, this reader included, from procs_running in /proc/stat"),
-		load5: reg.NewVariable("system/load/5m", metrics.ValueTypeCount, nil).
+		load5: reg.NewVariable(client.SystemLoad5m, metrics.ValueTypeCount, nil).
 			WithDescription("5-minute load average"),
-		load15: reg.NewVariable("system/load/15m", metrics.ValueTypeCount, nil).
+		load15: reg.NewVariable(client.SystemLoad15m, metrics.ValueTypeCount, nil).
 			WithDescription("15-minute load average"),
-		uptime: reg.NewVariable("system/uptime", metrics.ValueTypeSeconds, nil).
+		uptime: reg.NewVariable(client.SystemUptime, metrics.ValueTypeSeconds, nil).
 			WithDescription("Time since boot"),
 	}
 }

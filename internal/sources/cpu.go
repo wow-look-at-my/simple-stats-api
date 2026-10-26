@@ -1,3 +1,5 @@
+// CPUSource collects aggregate and per-core CPU usage from /proc/stat.
+
 package sources
 
 import (
@@ -7,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
@@ -34,13 +37,13 @@ func NewCPUSource(reg *metrics.Registry, procPath string, coreCount int) *CPUSou
 		prevCore: make([]cpuTimes, coreCount),
 	}
 
-	s.aggregate = reg.NewVariable("cpu/percent", metrics.ValueTypePercent, &metrics.Range{0, float64(coreCount) * 100}).
+	s.aggregate = reg.NewVariable(client.CPUPercent, metrics.ValueTypePercent, &metrics.Range{0, float64(coreCount) * 100}).
 		WithDescription("Aggregate CPU usage across all cores")
-	reg.NewConstant("cpu/count", float64(coreCount), metrics.ValueTypeCount, nil).
+	reg.NewConstant(client.CPUCount, float64(coreCount), metrics.ValueTypeCount, nil).
 		WithDescription("Logical CPUs. cpu/percent reaches 100 per CPU")
 
 	for i := range s.cores {
-		s.cores[i] = reg.NewVariable("cpu/cores/"+strconv.Itoa(i)+"/percent", metrics.ValueTypePercent, &metrics.Range{0, 100}).
+		s.cores[i] = reg.NewVariable(client.CPUCorePercent(i), metrics.ValueTypePercent, &metrics.Range{0, 100}).
 			WithDescription("Per-core CPU usage")
 	}
 

@@ -21,6 +21,7 @@ No cgo. GPU stats come from `nvidia-smi`, because go-toolchain type-checks for a
 
 ```
 cmd/stats-api/main.go     # Entry point, env config, graceful shutdown
+client/                   # PUBLIC library: the stats.json wire types, metric paths and a Fetch that flattens the tree
 cpusample/                # PUBLIC library: host load + process-tree CPU for schedulers (go-jobserver imports it)
   sampler.go              # Sampler.Sample(roots) -> Reading; process table from /proc or ps
   host.go                 # HostReader: /proc/stat counters -> busy CPUs, CPU count, runnable
@@ -43,6 +44,7 @@ internal/
     docker.go             # Docker Engine API client over the unix socket (stdlib only)
     containers.go         # containers/<name>/* and docker/containers, reconciled per tick
     docker_disk.go, docker_disk_stub.go # docker/disk/* statfs of DOCKER_ROOT_PATH (//go:build linux / !linux)
+    volumes.go, volumes_stub.go # volumes/<name>/used: a parallel du of DOCKER_ROOT_PATH/volumes, every VOLUME_DISK_INTERVAL
   api/                    # HTTP layer
     router.go, handlers.go, schema.go
     tree.go               # Shared flat->nested tree (renders data + schema)
@@ -53,6 +55,7 @@ dats/                     # HTTP contract tests (org dats runner; go-toolchain's
 
 ### Key Design Patterns
 
+- **One contract, ends**: `client/` owns the wire types (`Metric`, `Response`, `ValueType`) and every metric path. `internal/metrics` and `internal/api` alias those types, and sources register under `client` path constants. A reader never declares its own copy.
 - **No global state**: `main` constructs one `*metrics.Registry` (via `metrics.NewRegistry(cfg)`) and injects it into every source and into the API. This keeps instances and tests isolated -- there is no package-level registry.
 - **Thread safety**: an RWMutex guards the registry. Each `VariableMetric` has its own RWMutex. Stats are computed on read with no read-path mutation, so concurrent `/stats.json` requests are race-free.
 - **Ring buffer**: `history.go` is a real O(1) ring buffer sized by `Config.HistorySize` (default 300 = 5 min at 1s). `avg`/`stddev`/`rangeObserved` are computed on demand over the retained window. `History()` returns the window newest-first **excluding** the current value.
@@ -60,7 +63,7 @@ dats/                     # HTTP contract tests (org dats runner; go-toolchain's
 - **Rates**: I/O and network rates are `bytes_per_sec`, computed from measured elapsed time, so they stay correct if `SAMPLE_INTERVAL` changes. `disk/io/*_1m` aggregates are derived from the rate metric's own history (`VariableMetric.RecentSum`), not a second buffer. Every counter goes through `sources/rate.go`, which drops (and logs) a backwards reading instead of underflowing the uint64 delta.
 - **Unique, non-nesting paths**: the registry panics at registration if a path repeats or nests under another (`disk/io` under `disk/io/read_rate`). The response is a tree keyed by path segments. As a result, a collision will silently drop one metric.
 - **Unknown is not zero**: a value the host cannot give stays unregistered, and its `Update` returns an error. Examples: unreadable meminfo, a failed statfs, a GPU field that `nvidia-smi` reports as `[N/A]`. Nothing invents a `0`.
-- **Dynamic metric sets**: containers come and go. `containers.go` registers a container's metrics when it first appears. It calls `Registry.RemovePrefix` when the container stops or the daemon stops answering, because a stale last value reads as a live reading. The container NAME is the path segment, so an all-digit name is skipped (the tree reads a numeric segment as an array index). Per-container GPU use comes from `GPUProcessReader`, which maps `nvidia-smi` process lists through `docker top` host PIDs. A container gets GPU metrics only when `nvidia-smi` attributes work to it. `containers/<name>/disk/used` (`SizeRw`) comes from a background `size=true` listing every `CONTAINER_DISK_INTERVAL`, fed once per refresh.
+- **Dynamic metric sets**: containers come and go. `containers.go` registers a container's metrics when it first appears. It calls `Registry.RemovePrefix` when the container stops or the daemon stops answering, because a stale last value reads as a live reading. The container NAME is the path segment, so an all-digit name is skipped (the tree reads a numeric segment as an array index). Per-container GPU use comes from `GPUProcessReader`, which maps `nvidia-smi` process lists through `docker top` host PIDs. A container gets GPU metrics only when `nvidia-smi` attributes work to it. `containers/<name>/disk/used` (`SizeRw`) comes from a background `size=true` listing every `CONTAINER_DISK_INTERVAL`, fed once per refresh. Volume sizes work the same way: a background walk, applied on the next tick.
 - **`?history=N`** caps every history array in the response. Pollers use `history=0`.
 - **`?categories=cpu,ram`** keeps only the named top-level categories, so a reader of host gauges skips the per-container tree. An empty filter is a 400.
 - **No process per tick**: `nvidia-smi` runs one time at startup to find the GPUs. After that, three long-running children stream every reading, and a tick reads their newest rows. Never add a per-tick `exec`.

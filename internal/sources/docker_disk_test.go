@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
@@ -65,7 +66,7 @@ func TestDockerDiskSourceUnreadablePath(t *testing.T) {
 // docker/disk/* sits beside docker/containers without a path collision.
 func TestDockerDiskBesideContainerCount(t *testing.T) {
 	reg := testRegistry()
-	reg.NewVariable("docker/containers", metrics.ValueTypeCount, nil)
+	reg.NewVariable(client.DockerContainers, metrics.ValueTypeCount, nil)
 	require.NoError(t, NewDockerDiskSource(reg, t.TempDir()).Update(context.Background()))
 	assert.Len(t, dockerDiskPaths(reg), 3)
 }

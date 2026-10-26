@@ -1,3 +1,5 @@
+// Without the daemon socket the containers category is absent, and the log says why.
+
 package main
 
 import (
@@ -61,6 +63,11 @@ func main() {
 
 	if root := os.Getenv("DOCKER_ROOT_PATH"); root != "" {
 		manager.Register(sources.NewDockerDiskSource(reg, root))
+		volumes, err := sources.NewVolumesSource(reg, root, durationEnv("VOLUME_DISK_INTERVAL", sources.DefaultVolumeDiskInterval))
+		if err != nil {
+			log.Fatalf("volume metrics: %v", err)
+		}
+		manager.Register(volumes)
 	}
 
 	go manager.Run(ctx)

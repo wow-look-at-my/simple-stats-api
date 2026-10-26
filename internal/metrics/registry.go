@@ -1,3 +1,5 @@
+// Config holds sampling parameters shared by the registry, the tick loop, and the API's sampling metadata.
+
 package metrics
 
 import (

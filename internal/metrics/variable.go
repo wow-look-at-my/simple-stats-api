@@ -1,3 +1,5 @@
+// VariableMetric changes over time.
+
 package metrics
 
 import "sync"

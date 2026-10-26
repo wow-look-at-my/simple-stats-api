@@ -1,5 +1,7 @@
 //go:build linux
 
+// Whole devices only: a partition repeats its parent's sectors and would double-count.
+
 package sources
 
 import (
@@ -14,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
@@ -58,17 +61,17 @@ func NewDiskSource(reg *metrics.Registry, procPath, mountPath string) *DiskSourc
 		s.samplesPerMinute = 1
 	}
 
-	s.percent = reg.NewVariable("disk/percent", metrics.ValueTypePercent, &metrics.Range{0, 100}).
+	s.percent = reg.NewVariable(client.DiskPercent, metrics.ValueTypePercent, &metrics.Range{0, 100}).
 		WithDescription("Filesystem usage percentage")
-	s.used = reg.NewVariable("disk/used", metrics.ValueTypeBytes, nil).
+	s.used = reg.NewVariable(client.DiskUsed, metrics.ValueTypeBytes, nil).
 		WithDescription("Used disk space")
-	s.readRate = reg.NewVariable("disk/io/read_rate", metrics.ValueTypeBytesPerSec, nil).
+	s.readRate = reg.NewVariable(client.DiskIOReadRate, metrics.ValueTypeBytesPerSec, nil).
 		WithDescription("Disk read throughput")
-	s.writeRate = reg.NewVariable("disk/io/write_rate", metrics.ValueTypeBytesPerSec, nil).
+	s.writeRate = reg.NewVariable(client.DiskIOWriteRate, metrics.ValueTypeBytesPerSec, nil).
 		WithDescription("Disk write throughput")
-	s.read1m = reg.NewVariable("disk/io/read_1m", metrics.ValueTypeBytes, nil).
+	s.read1m = reg.NewVariable(client.DiskIORead1m, metrics.ValueTypeBytes, nil).
 		WithDescription("Bytes read over the last 60 seconds")
-	s.write1m = reg.NewVariable("disk/io/write_1m", metrics.ValueTypeBytes, nil).
+	s.write1m = reg.NewVariable(client.DiskIOWrite1m, metrics.ValueTypeBytes, nil).
 		WithDescription("Bytes written over the last 60 seconds")
 
 	// Capacity is a constant. A failed statfs must leave it absent, never frozen at a made-up value.
@@ -77,7 +80,7 @@ func NewDiskSource(reg *metrics.Registry, procPath, mountPath string) *DiskSourc
 		log.Printf("disk: cannot statfs %s (%v); disk/total will not be reported", mountPath, err)
 		return s
 	}
-	reg.NewConstant("disk/total", float64(stat.Blocks*uint64(stat.Bsize)), metrics.ValueTypeBytes, nil).
+	reg.NewConstant(client.DiskTotal, float64(stat.Blocks*uint64(stat.Bsize)), metrics.ValueTypeBytes, nil).
 		WithDescription("Total disk capacity")
 
 	return s

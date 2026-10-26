@@ -1,3 +1,5 @@
+// Source is the interface for metric collectors.
+
 package sources
 
 import (
