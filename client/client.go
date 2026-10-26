@@ -33,12 +33,10 @@ func New(baseURL string, httpClient *http.Client) *Client {
 	return &Client{base: strings.TrimRight(baseURL, "/"), http: httpClient}
 }
 
-// Options select what one read returns. History is the number of past
-// samples to keep per metric: zero keeps none, and a negative value keeps all.
-// Categories, when set, keeps only those top-level categories.
+// Options select what one read returns.
 type Options struct {
-	History    int
-	Categories []string
+	History    int      // past samples per metric: zero keeps none, a negative value keeps all
+	Categories []string // when set, only these top-level categories
 }
 
 // URL is the stats.json address Fetch reads for opts.
