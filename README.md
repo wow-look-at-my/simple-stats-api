@@ -155,7 +155,7 @@ A metric the host cannot report is **left out** of the response rather than sent
 
 ## Go library: `client`
 
-A Go program that reads stats-api imports `github.com/wow-look-at-my/simple-stats-api/client` instead of declaring its own structs. The server encodes the same types, so the two ends cannot drift.
+A Go program that reads stats-api imports `github.com/wow-look-at-my/simple-stats-api/client` instead of declaring its own structs. The server encodes the same types. The ends cannot drift.
 
 ```go
 c := client.New("http://localhost:3847", nil)
@@ -166,7 +166,7 @@ for _, name := range snap.Names(client.ContainersPrefix) {
 }
 ```
 
-`Fetch` turns the nested tree back into flat paths. The path constants and builders (`client.CPUPercent`, `client.Container(name)`, `client.VolumeUsed(name)`) are the names the server registers its metrics under. `Options.History` is zero by default, so a poller gets current values only.
+`Fetch` turns the nested tree back into flat paths. The path constants and builders (`client.CPUPercent`, `client.Container(name)`, `client.VolumeUsed(name)`) are the names the server registers its metrics under. `Options.History` is zero by default. A poller gets current values only.
 
 ## Go library: `cpusample`
 

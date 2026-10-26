@@ -55,7 +55,7 @@ dats/                     # HTTP contract tests (org dats runner; go-toolchain's
 
 ### Key Design Patterns
 
-- **One contract, two ends**: `client/` owns the wire types (`Metric`, `Response`, `ValueType`) and every metric path. `internal/metrics` and `internal/api` alias those types, and sources register under `client` path constants. A reader never declares its own copy.
+- **One contract, ends**: `client/` owns the wire types (`Metric`, `Response`, `ValueType`) and every metric path. `internal/metrics` and `internal/api` alias those types, and sources register under `client` path constants. A reader never declares its own copy.
 - **No global state**: `main` constructs one `*metrics.Registry` (via `metrics.NewRegistry(cfg)`) and injects it into every source and into the API. This keeps instances and tests isolated -- there is no package-level registry.
 - **Thread safety**: an RWMutex guards the registry. Each `VariableMetric` has its own RWMutex. Stats are computed on read with no read-path mutation, so concurrent `/stats.json` requests are race-free.
 - **Ring buffer**: `history.go` is a real O(1) ring buffer sized by `Config.HistorySize` (default 300 = 5 min at 1s). `avg`/`stddev`/`rangeObserved` are computed on demand over the retained window. `History()` returns the window newest-first **excluding** the current value.
