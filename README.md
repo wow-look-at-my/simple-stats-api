@@ -153,12 +153,27 @@ Container metrics come from the Docker Engine API over `DOCKER_SOCKET`. The cate
 
 A metric the host cannot report is **left out** of the response rather than sent as `0`. This is an absent `ram/total` or `gpu/0/fan_speed` means "not measurable here", not "zero". Read the schema endpoint to see what the running instance actually exposes.
 
+## Go library: `client`
+
+A Go program that reads stats-api imports `github.com/wow-look-at-my/simple-stats-api/client` instead of declaring its own structs. The server encodes the same types, so the two ends cannot drift.
+
+```go
+c := client.New("http://localhost:3847", nil)
+snap, err := c.Fetch(ctx, client.Options{Categories: []string{"cpu", "containers"}})
+busy, ok := snap.Value(client.CPUPercent)           // ok is false when the host cannot measure it
+for _, name := range snap.Names(client.ContainersPrefix) {
+	ram := snap.ValuePtr(client.Container(name).RAMUsed) // nil, never 0, when absent
+}
+```
+
+`Fetch` turns the nested tree back into flat paths. The path constants and builders (`client.CPUPercent`, `client.Container(name)`, `client.VolumeUsed(name)`) are the names the server registers its metrics under. `Options.History` is zero by default, so a poller gets current values only.
+
 ## Go library: `cpusample`
 
 A scheduler that needs CPU readings imports `github.com/wow-look-at-my/simple-stats-api/cpusample` instead of reading `/proc` itself. [go-jobserver](https://github.com/wow-look-at-my/go-jobserver) does. `Sampler.Sample(roots)` returns one `Reading`: the host's busy CPUs, CPU count and runnable tasks, and the CPU of each process tree in `roots`.
 
 - `NewSampler()` reads this host: `/proc/stat` and the process table (`/proc`, or `ps` where there is no `/proc`).
-- `NewRemoteSampler(url)` reads the host load from a running stats-api instead, so a scheduler and a dashboard show the same numbers. Process trees still come from the caller's host, because a PID only means something in the caller's PID namespace.
+- `NewRemoteSampler(url)` reads the host load from a running stats-api instead, through `client`, so a scheduler and a dashboard show the same numbers. Process trees still come from the caller's host, because a PID only means something in the caller's PID namespace.
 
 ## Development
 

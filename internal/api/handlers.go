@@ -1,4 +1,4 @@
-// StatsResponse is the top-level response for /api/v1/stats.json.
+// HTTP handlers for stats.json and health.
 
 package api
 
@@ -11,22 +11,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
-// StatsResponse is the top-level response for /api/v1/stats.json.
-type StatsResponse struct {
-	Schema   string                 `json:"$schema"`
-	Sampling SamplingInfo           `json:"sampling"`
-	Metrics  map[string]interface{} `json:"metrics"`
-}
-
-// SamplingInfo contains metadata about sampling.
-type SamplingInfo struct {
-	IntervalSeconds float64 `json:"intervalSeconds"`
-	LastSampleTime  *string `json:"lastSampleTime"`
-	MaxHistorySize  int     `json:"maxHistorySize"`
-}
+// The response types are the client package's, so a reader decodes what this encodes.
+type (
+	StatsResponse = client.Response
+	SamplingInfo  = client.Sampling
+)
 
 // Health returns a static health status.
 func (a *API) Health(w http.ResponseWriter, r *http.Request) {

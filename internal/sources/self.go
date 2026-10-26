@@ -6,6 +6,7 @@ import (
 	"context"
 	"runtime"
 
+	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
@@ -19,11 +20,11 @@ type SelfSource struct {
 // NewSelfSource registers the process self-metrics.
 func NewSelfSource(reg *metrics.Registry) *SelfSource {
 	return &SelfSource{
-		heapAlloc: reg.NewVariable("self/heap_alloc", metrics.ValueTypeBytes, nil).
+		heapAlloc: reg.NewVariable(client.SelfHeapAlloc, metrics.ValueTypeBytes, nil).
 			WithDescription("Live heap memory in use"),
-		sys: reg.NewVariable("self/sys", metrics.ValueTypeBytes, nil).
+		sys: reg.NewVariable(client.SelfSys, metrics.ValueTypeBytes, nil).
 			WithDescription("Total memory obtained from the OS"),
-		goroutines: reg.NewVariable("self/goroutines", metrics.ValueTypeCount, nil).
+		goroutines: reg.NewVariable(client.SelfGoroutines, metrics.ValueTypeCount, nil).
 			WithDescription("Number of running goroutines"),
 	}
 }

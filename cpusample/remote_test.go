@@ -42,8 +42,8 @@ func statsDoc(t *testing.T, last time.Time, metrics obj) string {
 }
 
 var fullMetrics = obj{
-	"cpu":    obj{"percent": obj{"value": 250}, "count": obj{"value": 4}},
-	"system": obj{"procs_running": obj{"value": 6}},
+	"cpu":    obj{"percent": obj{"value": 250, "valueType": "count"}, "count": obj{"value": 4, "valueType": "count"}},
+	"system": obj{"procs_running": obj{"value": 6, "valueType": "count"}},
 }
 
 func TestRemoteReaderReadsTheHostLoad(t *testing.T) {
@@ -51,7 +51,7 @@ func TestRemoteReaderReadsTheHostLoad(t *testing.T) {
 	h, err := rr.ReadHost()
 	require.NoError(t, err)
 	assert.Equal(t, HostReading{Busy: 2.5, CPUs: 4, Runnable: 5, OK: true}, h, "250% over 4 CPUs is 2.5 busy; the server's own read is not runnable work")
-	assert.Equal(t, "history=0&categories=cpu,system", *query, "only the two categories, no history")
+	assert.Equal(t, "categories=cpu%2Csystem&history=0", *query, "only the two categories, no history")
 }
 
 func TestRemoteReaderRefusesAStaleSample(t *testing.T) {
@@ -61,7 +61,7 @@ func TestRemoteReaderRefusesAStaleSample(t *testing.T) {
 }
 
 func TestRemoteReaderNamesAMissingMetric(t *testing.T) {
-	rr, _ := statsServer(t, http.StatusOK, statsDoc(t, remoteNow, obj{"cpu": obj{"percent": obj{"value": 250}}, "system": obj{}}))
+	rr, _ := statsServer(t, http.StatusOK, statsDoc(t, remoteNow, obj{"cpu": obj{"percent": obj{"value": 250, "valueType": "count"}}, "system": obj{}}))
 	_, err := rr.ReadHost()
 	assert.ErrorContains(t, err, "needs a newer simple-stats-api")
 }

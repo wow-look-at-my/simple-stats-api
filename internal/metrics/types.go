@@ -1,50 +1,28 @@
-// ValueType describes the kind of quantity a metric holds.
+// The registry metric interface. Its wire types alias the client package.
 
 package metrics
 
-// ValueType describes the kind of quantity a metric holds. It drives Unit and the schema enum.
-type ValueType string
+import "github.com/wow-look-at-my/simple-stats-api/client"
+
+// The wire types live in the client package, so the server and its readers share one definition.
+type (
+	ValueType  = client.ValueType
+	Range      = client.Range
+	MetricJSON = client.Metric
+)
 
 const (
-	ValueTypePercent     ValueType = "percent"
-	ValueTypeBytes       ValueType = "bytes"
-	ValueTypeBytesPerSec ValueType = "bytes_per_sec"
-	ValueTypeSeconds     ValueType = "seconds"
-	ValueTypeCelsius     ValueType = "celsius"
-	ValueTypeCount       ValueType = "count"
-	ValueTypePerSec      ValueType = "per_sec"
+	ValueTypePercent     = client.ValueTypePercent
+	ValueTypeBytes       = client.ValueTypeBytes
+	ValueTypeBytesPerSec = client.ValueTypeBytesPerSec
+	ValueTypeSeconds     = client.ValueTypeSeconds
+	ValueTypeCelsius     = client.ValueTypeCelsius
+	ValueTypeCount       = client.ValueTypeCount
+	ValueTypePerSec      = client.ValueTypePerSec
 )
 
 // AllValueTypes lists every valid value type, used to build the schema enum.
-var AllValueTypes = []ValueType{
-	ValueTypePercent,
-	ValueTypeBytes,
-	ValueTypeBytesPerSec,
-	ValueTypeSeconds,
-	ValueTypeCelsius,
-	ValueTypeCount,
-	ValueTypePerSec,
-}
-
-// Unit returns a short, ASCII-only unit string for the value type.
-func (vt ValueType) Unit() string {
-	switch vt {
-	case ValueTypePercent:
-		return "%"
-	case ValueTypeBytes:
-		return "B"
-	case ValueTypeBytesPerSec:
-		return "B/s"
-	case ValueTypeSeconds:
-		return "s"
-	case ValueTypeCelsius:
-		return "C"
-	case ValueTypePerSec:
-		return "/s"
-	default:
-		return ""
-	}
-}
+var AllValueTypes = client.AllValueTypes
 
 // MetricType distinguishes between constant and variable metrics.
 type MetricType string
@@ -53,23 +31,6 @@ const (
 	MetricTypeConstant MetricType = "constant"
 	MetricTypeVariable MetricType = "variable"
 )
-
-// Range represents [min, max] bounds.
-type Range [2]float64
-
-// MetricJSON is the JSON output format for each metric.
-type MetricJSON struct {
-	Value         float64   `json:"value"`
-	ValueType     ValueType `json:"valueType"`
-	Unit          string    `json:"unit"`
-	Description   string    `json:"description,omitempty"`
-	RangePossible *Range    `json:"rangePossible"`
-	RangeObserved Range     `json:"rangeObserved"`
-	Percent       *float64  `json:"percent"`
-	History       []float64 `json:"history"`
-	Avg           *float64  `json:"avg"`
-	Stddev        *float64  `json:"stddev"`
-}
 
 // Metric is implemented by both VariableMetric and ConstantMetric.
 type Metric interface {

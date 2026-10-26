@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/wow-look-at-my/go-containers/set"
+	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
@@ -112,30 +113,30 @@ func (s *VolumesSource) apply() error {
 		return nil
 	}
 	if w.err != nil {
-		s.reg.RemovePrefix("volumes")
-		s.reg.RemovePrefix("docker/volumes")
-		s.reg.RemovePrefix("docker/volume_scan")
+		s.reg.RemovePrefix(strings.TrimSuffix(client.VolumesPrefix, "/"))
+		s.reg.RemovePrefix(client.DockerVolumes)
+		s.reg.RemovePrefix(client.DockerVolumeScan)
 		s.used, s.count, s.took = map[string]*metrics.VariableMetric{}, nil, nil
 		return fmt.Errorf("volumes: %w", w.err)
 	}
 	if s.count == nil {
-		s.count = s.reg.NewVariable("docker/volumes", metrics.ValueTypeCount, nil).
+		s.count = s.reg.NewVariable(client.DockerVolumes, metrics.ValueTypeCount, nil).
 			WithDescription("Docker volumes under the data root")
-		s.took = s.reg.NewVariable("docker/volume_scan", metrics.ValueTypeSeconds, nil).
+		s.took = s.reg.NewVariable(client.DockerVolumeScan, metrics.ValueTypeSeconds, nil).
 			WithDescription("Time the last walk of every volume took")
 	}
 	s.count.UpdateValue(float64(len(w.sizes) + len(w.failed)))
 	s.took.UpdateValue(w.took.Seconds())
 	for name := range s.used {
 		if _, ok := w.sizes[name]; !ok {
-			s.reg.RemovePrefix("volumes/" + name)
+			s.reg.RemovePrefix(client.VolumePrefix(name))
 			delete(s.used, name)
 		}
 	}
 	for name, size := range w.sizes {
 		m, ok := s.used[name]
 		if !ok {
-			m = s.reg.NewVariable("volumes/"+name+"/used", metrics.ValueTypeBytes, nil).
+			m = s.reg.NewVariable(client.VolumeUsed(name), metrics.ValueTypeBytes, nil).
 				WithDescription("Disk space the volume's files take")
 			s.used[name] = m
 		}

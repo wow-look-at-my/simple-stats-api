@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
@@ -149,7 +150,7 @@ func newGPUSource(reg *metrics.Registry, fresh time.Duration, first []gpuReading
 				log.Printf("GPU %d: %s unavailable", g.index, sp.name)
 				continue
 			}
-			m := reg.NewVariable(fmt.Sprintf("gpu/%d/%s", g.index, sp.name), sp.vt, sp.rng).WithDescription(sp.desc)
+			m := reg.NewVariable(client.GPUMetric(g.index, sp.name), sp.vt, sp.rng).WithDescription(sp.desc)
 			s.devices[g.index] = append(s.devices[g.index], gpuMetric{name: sp.name, metric: m, get: sp.get})
 		}
 	}
