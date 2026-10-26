@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/wow-look-at-my/go-containers/set"
 	"net/http"
 	"net/url"
 	"sort"
@@ -156,17 +157,17 @@ func (s *Snapshot) ValuePtr(path string) *float64 {
 // Names lists the distinct segments that follow prefix, sorted. With
 // ContainersPrefix it lists the containers, with VolumesPrefix the volumes.
 func (s *Snapshot) Names(prefix string) []string {
-	seen := map[string]bool{}
+	seen := set.New[string]()
 	for p := range s.Metrics {
 		rest, ok := strings.CutPrefix(p, prefix)
 		if !ok {
 			continue
 		}
 		name, _, _ := strings.Cut(rest, "/")
-		seen[name] = true
+		seen.Add(name)
 	}
-	out := make([]string, 0, len(seen))
-	for n := range seen {
+	out := make([]string, 0, seen.Len())
+	for n := range seen.All() {
 		out = append(out, n)
 	}
 	sort.Strings(out)
