@@ -142,6 +142,29 @@ func TestVolumesSourceWalksOnlyWhenDue(t *testing.T) {
 	assert.Equal(t, 2, walks)
 }
 
+// A walk that takes longer than the interval must not start again at once.
+func TestVolumesSourceWaitsAfterASlowWalk(t *testing.T) {
+	reg := testRegistry()
+	s, err := NewVolumesSource(reg, t.TempDir(), time.Minute)
+	require.NoError(t, err)
+	now := time.Unix(0, 0)
+	s.clock = func() time.Time { return now }
+	var walks int
+	s.spawn = func(f func()) {
+		walks++
+		now = now.Add(2 * time.Minute)
+		f()
+	}
+
+	s.Update(context.Background())
+	now = now.Add(30 * time.Second)
+	s.Update(context.Background())
+	assert.Equal(t, 1, walks, "the interval counts from the end of the walk")
+	now = now.Add(30 * time.Second)
+	s.Update(context.Background())
+	assert.Equal(t, 2, walks)
+}
+
 func TestVolumesSourceRejectsZeroInterval(t *testing.T) {
 	_, err := NewVolumesSource(testRegistry(), t.TempDir(), 0)
 	assert.Error(t, err)
