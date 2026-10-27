@@ -15,7 +15,7 @@ The server listens on port 3847 by default. The dats suite starts the built bina
 
 Go-based system metrics API that collects hardware stats from Linux `/proc`, `/sys`, and `nvidia-smi`, exposing them as JSON with rich metadata (history, averages, standard deviation, ranges).
 
-No cgo. GPU stats come from `nvidia-smi`, because go-toolchain type-checks for a target without cgo. `go-containers` is the one runtime dependency (`stretchr/testify` is test-only).
+No cgo. GPU stats come from `nvidia-smi`, because go-toolchain type-checks for a target without cgo. The runtime dependencies are `go-containers` and `go-fs-tree-fast`, which walks volumes on idle-priority threads (`stretchr/testify` is test-only).
 
 ### Project Structure
 
@@ -46,7 +46,7 @@ internal/
     docker_disk.go, docker_disk_stub.go # docker/disk/* statfs of DOCKER_ROOT_PATH (//go:build linux / !linux)
     volsource.go, volumes_stub.go # volumes/<name>/used: idle-priority scheduler, most overdue volume first; ZFS statfs, else a walk
     volwatch.go           # fanotify superblock watch: which volume changed (falls back to timed walks without the caps)
-    du.go                 # du -s walk and the ZFS dataset check
+    du.go                 # ZFS dataset check, else a du sum over fstree.Walk (Stat + Background)
   priority/               # Thread CPU + I/O priority: Background (walker) and Raise (server, needs CAP_SYS_NICE)
   api/                    # HTTP layer
     router.go, handlers.go, schema.go
