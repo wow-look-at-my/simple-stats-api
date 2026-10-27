@@ -44,7 +44,9 @@ internal/
     docker.go             # Docker Engine API client over the unix socket (stdlib only)
     containers.go         # containers/<name>/* and docker/containers, reconciled per tick
     docker_disk.go, docker_disk_stub.go # docker/disk/* statfs of DOCKER_ROOT_PATH (//go:build linux / !linux)
-    volumes.go, volumes_stub.go # volumes/<name>/used: one idle-priority worker thread; ZFS dataset statfs, else a du walk; VOLUME_DISK_INTERVAL between passes
+    volsource.go, volumes_stub.go # volumes/<name>/used: idle-priority scheduler, most overdue volume first; ZFS statfs, else a walk
+    volwatch.go           # fanotify superblock watch: which volume changed (falls back to timed walks without the caps)
+    du.go                 # du -s walk and the ZFS dataset check
   priority/               # Thread CPU + I/O priority: Background (walker) and Raise (server, needs CAP_SYS_NICE)
   api/                    # HTTP layer
     router.go, handlers.go, schema.go
