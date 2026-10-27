@@ -1,6 +1,6 @@
 //go:build linux
 
-// VolumesSource sizes each Docker volume with a parallel walk, as `du -s` does.
+// VolumesSource sizes each Docker volume with one serial walk, as `du -s` does.
 
 package sources
 
@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/wow-look-at-my/go-containers/set"
@@ -23,20 +22,16 @@ import (
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
-// DefaultVolumeDiskInterval is how often the volume sizes refresh.
-const DefaultVolumeDiskInterval = 60 * time.Second
-
-// volumeWalkWorkers is above the core count: a walk waits on the disk.
-const volumeWalkWorkers = 32
+// DefaultVolumeDiskInterval is the pause between the end of one walk and the start of the next.
+const DefaultVolumeDiskInterval = 5 * time.Minute
 
 // VolumesSource reports the disk use of each Docker volume under the data root.
-// A walk of a large volume is slow. It runs in the background every interval,
-// and a tick applies the newest finished walk.
+// A walk stats every file, so it runs on one background goroutine. The next walk
+// starts an interval after the last one ends, so walks never run back to back.
 type VolumesSource struct {
 	reg      *metrics.Registry
 	dir      string
 	interval time.Duration
-	workers  int
 	spawn    func(func())
 	clock    func() time.Time
 
@@ -44,10 +39,10 @@ type VolumesSource struct {
 	count *metrics.VariableMetric
 	took  *metrics.VariableMetric
 
-	mu      sync.Mutex
-	busy    bool
-	started time.Time
-	done    *volumeWalk
+	mu       sync.Mutex
+	busy     bool
+	finished time.Time
+	done     *volumeWalk
 }
 
 // volumeWalk is one finished walk of the volumes directory, not yet applied.
@@ -68,7 +63,6 @@ func NewVolumesSource(reg *metrics.Registry, root string, interval time.Duration
 		reg:      reg,
 		dir:      filepath.Join(root, "volumes"),
 		interval: interval,
-		workers:  volumeWalkWorkers,
 		spawn:    func(f func()) { go f() },
 		clock:    time.Now,
 		used:     map[string]*metrics.VariableMetric{},
@@ -85,19 +79,19 @@ func (s *VolumesSource) Update(_ context.Context) error {
 func (s *VolumesSource) startWalk() {
 	now := s.clock()
 	s.mu.Lock()
-	due := !s.busy && (s.started.IsZero() || now.Sub(s.started) >= s.interval)
+	due := !s.busy && (s.finished.IsZero() || now.Sub(s.finished) >= s.interval)
 	if due {
-		s.busy, s.started = true, now
+		s.busy = true
 	}
 	s.mu.Unlock()
 	if !due {
 		return
 	}
 	s.spawn(func() {
-		w := walkVolumes(s.dir, s.workers)
+		w := walkVolumes(s.dir)
 		s.mu.Lock()
 		s.done = &w
-		s.busy = false
+		s.busy, s.finished = false, s.clock()
 		s.mu.Unlock()
 	})
 }
@@ -153,18 +147,14 @@ func (s *VolumesSource) apply() error {
 	return fmt.Errorf("volumes: %s", strings.Join(msgs, "; "))
 }
 
-// walkVolumes sizes every volume in dir at the same time. The workers bound is
-// shared, so one large volume cannot hold up the others.
-func walkVolumes(dir string, workers int) volumeWalk {
+// walkVolumes sizes every volume in dir, one after the other.
+func walkVolumes(dir string) volumeWalk {
 	start := time.Now()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return volumeWalk{err: err}
 	}
 	out := volumeWalk{sizes: map[string]uint64{}, failed: map[string]error{}}
-	sem := make(chan struct{}, workers)
-	var mu sync.Mutex
-	var wg sync.WaitGroup
 	for _, e := range entries {
 		data := filepath.Join(dir, e.Name(), "_data")
 		if !e.IsDir() || !isDir(data) {
@@ -175,20 +165,12 @@ func walkVolumes(dir string, workers int) volumeWalk {
 			log.Printf("volumes: %q skipped: its name cannot be a metric path segment", name)
 			continue
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			size, err := diskUsage(data, sem)
-			mu.Lock()
-			if err != nil {
-				out.failed[name] = err
-			} else {
-				out.sizes[name] = size
-			}
-			mu.Unlock()
-		}()
+		if size, err := diskUsage(data); err != nil {
+			out.failed[name] = err
+		} else {
+			out.sizes[name] = size
+		}
 	}
-	wg.Wait()
 	out.took = time.Since(start)
 	return out
 }
@@ -201,43 +183,33 @@ func isDir(path string) bool {
 // usageWalk sums the allocated blocks under one root, as `du -s` does. A file
 // with several hard links counts once.
 type usageWalk struct {
-	sem   chan struct{}
-	wg    sync.WaitGroup
-	total atomic.Uint64
-
-	mu    sync.Mutex
+	total uint64
 	links set.Set[[2]uint64]
 	err   error
 }
 
-// diskUsage walks root. Directories go to new goroutines while sem has room,
-// and the caller reads them itself when it is full.
-func diskUsage(root string, sem chan struct{}) (uint64, error) {
+// diskUsage walks root on the calling goroutine.
+func diskUsage(root string) (uint64, error) {
 	var st unix.Stat_t
 	if err := unix.Lstat(root, &st); err != nil {
 		return 0, err
 	}
-	w := &usageWalk{sem: sem, links: set.New[[2]uint64]()}
+	w := &usageWalk{links: set.New[[2]uint64]()}
 	w.add(&st)
 	w.dir(root)
-	w.wg.Wait()
 	if w.err != nil {
 		return 0, w.err
 	}
-	return w.total.Load(), nil
+	return w.total, nil
 }
 
 func (w *usageWalk) add(st *unix.Stat_t) {
 	if uint64(st.Nlink) > 1 && st.Mode&unix.S_IFMT != unix.S_IFDIR {
-		key := [2]uint64{uint64(st.Dev), st.Ino}
-		w.mu.Lock()
-		first := w.links.Add(key)
-		w.mu.Unlock()
-		if !first {
+		if !w.links.Add([2]uint64{uint64(st.Dev), st.Ino}) {
 			return
 		}
 	}
-	w.total.Add(uint64(st.Blocks) * 512)
+	w.total += uint64(st.Blocks) * 512
 }
 
 func (w *usageWalk) fail(path string, err error) {
@@ -245,16 +217,14 @@ func (w *usageWalk) fail(path string, err error) {
 	if errors.Is(err, unix.ENOENT) {
 		return
 	}
-	w.mu.Lock()
 	if w.err == nil {
 		w.err = fmt.Errorf("%s: %w", path, err)
 	}
-	w.mu.Unlock()
 }
 
 // dir stats each entry relative to the open directory, which skips a path
 // lookup per file. It closes the directory before it descends, so the open
-// files stay bounded by the depth times the workers.
+// files stay bounded by the depth.
 func (w *usageWalk) dir(path string) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -282,16 +252,7 @@ func (w *usageWalk) dir(path string) {
 	}
 	f.Close()
 	for _, sub := range subdirs {
-		select {
-		case w.sem <- struct{}{}:
-			w.wg.Add(1)
-			go func(p string) {
-				defer func() { <-w.sem; w.wg.Done() }()
-				w.dir(p)
-			}(sub)
-		default:
-			w.dir(sub)
-		}
+		w.dir(sub)
 	}
 }
 

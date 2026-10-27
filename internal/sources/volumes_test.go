@@ -58,15 +58,13 @@ func TestDiskUsageCountsEveryBlockOnce(t *testing.T) {
 		want += blocksOf(t, p)
 	}
 
-	for _, workers := range []int{1, 4} {
-		got, err := diskUsage(root, make(chan struct{}, workers))
-		require.NoError(t, err)
-		assert.Equal(t, want, got, "workers=%d: the hard link counts once and the symlink is not followed", workers)
-	}
+	got, err := diskUsage(root)
+	require.NoError(t, err)
+	assert.Equal(t, want, got, "the hard link counts once and the symlink is not followed")
 }
 
 func TestDiskUsageMissingRoot(t *testing.T) {
-	_, err := diskUsage(filepath.Join(t.TempDir(), "gone"), make(chan struct{}, 1))
+	_, err := diskUsage(filepath.Join(t.TempDir(), "gone"))
 	assert.Error(t, err)
 }
 
@@ -78,7 +76,7 @@ func TestDiskUsageUnreadableDirectoryFails(t *testing.T) {
 	locked := filepath.Join(root, "locked")
 	require.NoError(t, os.Mkdir(locked, 0o000))
 	t.Cleanup(func() { os.Chmod(locked, 0o755) })
-	_, err := diskUsage(root, make(chan struct{}, 1))
+	_, err := diskUsage(root)
 	assert.ErrorContains(t, err, "locked")
 }
 
@@ -138,7 +136,7 @@ func TestVolumesSourceWalksOnlyWhenDue(t *testing.T) {
 
 	s.Update(context.Background())
 	s.Update(context.Background())
-	assert.Equal(t, 1, walks, "a walk started under a minute ago is not repeated")
+	assert.Equal(t, 1, walks, "a walk that ended under a minute ago is not repeated")
 	now = now.Add(time.Minute)
 	s.Update(context.Background())
 	assert.Equal(t, 2, walks)

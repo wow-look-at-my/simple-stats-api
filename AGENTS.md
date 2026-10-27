@@ -44,7 +44,7 @@ internal/
     docker.go             # Docker Engine API client over the unix socket (stdlib only)
     containers.go         # containers/<name>/* and docker/containers, reconciled per tick
     docker_disk.go, docker_disk_stub.go # docker/disk/* statfs of DOCKER_ROOT_PATH (//go:build linux / !linux)
-    volumes.go, volumes_stub.go # volumes/<name>/used: a parallel du of DOCKER_ROOT_PATH/volumes, every VOLUME_DISK_INTERVAL
+    volumes.go, volumes_stub.go # volumes/<name>/used: a serial du of DOCKER_ROOT_PATH/volumes, VOLUME_DISK_INTERVAL after the last walk ends
   api/                    # HTTP layer
     router.go, handlers.go, schema.go
     tree.go               # Shared flat->nested tree (renders data + schema)
