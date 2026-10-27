@@ -1,16 +1,16 @@
 //go:build linux
 
-// zfsSuperMagic is the statfs f_type of a ZFS dataset.
+// The size of one volume: a ZFS dataset check, else a du walk.
 
 package sources
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/wow-look-at-my/go-containers/set"
+	fstree "github.com/wow-look-at-my/go-fs-tree-fast"
 	"golang.org/x/sys/unix"
 )
 
@@ -46,78 +46,40 @@ func isDir(path string) bool {
 	return err == nil && st.IsDir()
 }
 
-// usageWalk sums the allocated blocks under one root, as `du -s` does. A file
-// with several hard links counts once.
-type usageWalk struct {
+// duSink sums the allocated blocks of a walk, as `du -s` does. A file with
+// several hard links counts once.
+type duSink struct {
 	total uint64
 	links set.Set[[2]uint64]
-	err   error
 }
 
-// diskUsage walks root on the calling goroutine.
-func diskUsage(root string) (uint64, error) {
+func (s *duSink) AddDir(_ string, entries []fstree.Entry) {
+	for _, e := range entries {
+		if !e.Stat.Valid {
+			continue
+		}
+		if e.Stat.Nlink > 1 && !e.IsDir && !s.links.Add([2]uint64{e.Stat.Dev, e.Stat.Ino}) {
+			continue
+		}
+		s.total += e.Stat.Blocks
+	}
+}
+
+// diskUsage walks root with the given number of idle-priority threads. A
+// directory or file it cannot read fails the result, because a partial sum
+// reads as a real size.
+func diskUsage(ctx context.Context, root string, workers int) (uint64, error) {
 	var st unix.Stat_t
 	if err := unix.Lstat(root, &st); err != nil {
 		return 0, err
 	}
-	w := &usageWalk{links: set.New[[2]uint64]()}
-	w.add(&st)
-	w.dir(root)
-	if w.err != nil {
-		return 0, w.err
-	}
-	return w.total, nil
-}
-
-func (w *usageWalk) add(st *unix.Stat_t) {
-	if uint64(st.Nlink) > 1 && st.Mode&unix.S_IFMT != unix.S_IFDIR {
-		if !w.links.Add([2]uint64{uint64(st.Dev), st.Ino}) {
-			return
-		}
-	}
-	w.total += uint64(st.Blocks) * 512
-}
-
-func (w *usageWalk) fail(path string, err error) {
-	// A file that a container deletes during the walk is not an error.
-	if errors.Is(err, unix.ENOENT) {
-		return
-	}
-	if w.err == nil {
-		w.err = fmt.Errorf("%s: %w", path, err)
-	}
-}
-
-// dir stats each entry relative to the open directory, which skips a path
-// lookup per file. It closes the directory before it descends, so the open
-// files stay bounded by the depth.
-func (w *usageWalk) dir(path string) {
-	f, err := os.Open(path)
+	sink := &duSink{total: uint64(st.Blocks) * 512, links: set.New[[2]uint64]()}
+	stats, err := fstree.Walk(ctx, sink, []string{root}, fstree.Options{Stat: true, Background: true, Workers: workers})
 	if err != nil {
-		w.fail(path, err)
-		return
+		return 0, err
 	}
-	names, err := f.Readdirnames(-1)
-	if err != nil {
-		f.Close()
-		w.fail(path, err)
-		return
+	if stats.Errors > 0 || stats.StatErrors > 0 {
+		return 0, fmt.Errorf("%s: %d directories and %d entries could not be read", root, stats.Errors, stats.StatErrors)
 	}
-	fd := int(f.Fd())
-	var subdirs []string
-	for _, n := range names {
-		var st unix.Stat_t
-		if err := unix.Fstatat(fd, n, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-			w.fail(filepath.Join(path, n), err)
-			continue
-		}
-		w.add(&st)
-		if st.Mode&unix.S_IFMT == unix.S_IFDIR {
-			subdirs = append(subdirs, filepath.Join(path, n))
-		}
-	}
-	f.Close()
-	for _, sub := range subdirs {
-		w.dir(sub)
-	}
+	return sink.total, nil
 }

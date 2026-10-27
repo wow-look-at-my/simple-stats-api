@@ -59,6 +59,8 @@ type VolumesSource struct {
 	stopped sync.Once
 	stop    chan struct{}
 	wake    chan struct{}
+	ctx     context.Context // ends on Close, which stops a walk in progress
+	cancel  context.CancelFunc
 
 	mu         sync.Mutex
 	pending    []volumeEvent
@@ -95,6 +97,7 @@ func NewVolumesSource(reg *metrics.Registry, root string, interval time.Duration
 	if interval <= 0 {
 		return nil, fmt.Errorf("volume disk interval must be positive, got %s", interval)
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	return &VolumesSource{
 		reg:      reg,
 		dir:      filepath.Clean(filepath.Join(root, "volumes")),
@@ -106,7 +109,9 @@ func NewVolumesSource(reg *metrics.Registry, root string, interval time.Duration
 			return watchVolumes(dir, paths, mark, all, lower)
 		},
 		used: map[string]*metrics.VariableMetric{},
-		stop: make(chan struct{}),
+		ctx:    ctx,
+		cancel: cancel,
+		stop:   make(chan struct{}),
 		wake: make(chan struct{}, 1),
 		vols: map[string]*volState{},
 	}, nil
@@ -173,17 +178,15 @@ func (s *VolumesSource) run() {
 		s.fail(fmt.Errorf("volumes: not sized, the scheduler cannot lower its priority: %w", err))
 		return
 	}
-	walkers := 1
+	threads := 1
 	if w := s.startWatch(); w != nil {
 		defer w.Close()
-		walkers = runtime.NumCPU()
+		threads = runtime.NumCPU()
 	}
 	jobs := make(chan string)
 	var wg sync.WaitGroup
-	for i := 0; i < walkers; i++ {
-		wg.Add(1)
-		go s.walker(jobs, &wg)
-	}
+	wg.Add(1)
+	go s.walker(jobs, threads, &wg)
 	defer func() {
 		close(jobs)
 		wg.Wait()
@@ -344,19 +347,13 @@ func (s *VolumesSource) size(name string, jobs chan<- string) bool {
 	}
 }
 
-// walker walks one volume at a time on its own idle-priority thread.
-func (s *VolumesSource) walker(jobs <-chan string, wg *sync.WaitGroup) {
+// walker walks one volume at a time. The walk itself runs on fstree's
+// idle-priority threads, so this goroutine only waits.
+func (s *VolumesSource) walker(jobs <-chan string, threads int, wg *sync.WaitGroup) {
 	defer wg.Done()
-	runtime.LockOSThread()
-	if err := s.lower(); err != nil {
-		s.fail(fmt.Errorf("volumes: not sized, a walker cannot lower its priority: %w", err))
-		for range jobs {
-		}
-		return
-	}
 	for name := range jobs {
 		start := time.Now()
-		used, err := diskUsage(filepath.Join(s.dir, name, "_data"))
+		used, err := diskUsage(s.ctx, filepath.Join(s.dir, name, "_data"), threads)
 		s.finish(name, used, false, err, time.Since(start))
 	}
 }
@@ -441,8 +438,11 @@ func (s *VolumesSource) apply() error {
 	return fmt.Errorf("volumes: %s", strings.Join(msgs, "; "))
 }
 
-// Close stops the scheduler. A walk in progress finishes first.
+// Close stops the scheduler and cancels a walk in progress.
 func (s *VolumesSource) Close() error {
-	s.stopped.Do(func() { close(s.stop) })
+	s.stopped.Do(func() {
+		close(s.stop)
+		s.cancel()
+	})
 	return nil
 }

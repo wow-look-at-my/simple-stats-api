@@ -3,6 +3,7 @@
 package sources
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,9 +35,18 @@ func TestDiskUsageCountsEveryBlockOnce(t *testing.T) {
 		want += blocksOf(t, p)
 	}
 
-	got, err := diskUsage(root)
-	require.NoError(t, err)
-	assert.Equal(t, want, got, "the hard link counts once and the symlink is not followed")
+	for _, threads := range []int{1, 4} {
+		got, err := diskUsage(context.Background(), root, threads)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "threads=%d: the hard link counts once and the symlink is not followed", threads)
+	}
+}
+
+func TestDiskUsageStopsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := diskUsage(ctx, t.TempDir(), 1)
+	assert.ErrorIs(t, err, context.Canceled)
 }
 
 func TestDatasetUsed(t *testing.T) {
@@ -65,7 +75,7 @@ func TestDatasetUsageOfAPlainDirectory(t *testing.T) {
 }
 
 func TestDiskUsageMissingRoot(t *testing.T) {
-	_, err := diskUsage(filepath.Join(t.TempDir(), "gone"))
+	_, err := diskUsage(context.Background(), filepath.Join(t.TempDir(), "gone"), 1)
 	assert.Error(t, err)
 }
 
@@ -77,6 +87,6 @@ func TestDiskUsageUnreadableDirectoryFails(t *testing.T) {
 	locked := filepath.Join(root, "locked")
 	require.NoError(t, os.Mkdir(locked, 0o000))
 	t.Cleanup(func() { os.Chmod(locked, 0o755) })
-	_, err := diskUsage(root)
-	assert.ErrorContains(t, err, "locked")
+	_, err := diskUsage(context.Background(), root, 1)
+	assert.ErrorContains(t, err, "1 directories and 0 entries could not be read")
 }

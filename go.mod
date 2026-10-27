@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/stretchr/testify v1.11.1
 	github.com/wow-look-at-my/go-containers v0.0.0 // go-toolchain:auto-branch
+	github.com/wow-look-at-my/go-fs-tree-fast v0.0.0 // go-toolchain:auto-branch
 )
 
 require golang.org/x/sys v0.49.0
