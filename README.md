@@ -127,7 +127,7 @@ All origins, methods, and headers are allowed.
 | `docker/disk/percent` | percent | Usage percentage of the filesystem at `DOCKER_ROOT_PATH` |
 | `docker/volumes` | count | Volumes under `DOCKER_ROOT_PATH/volumes` |
 | `docker/volume_scan` | seconds | Time the last walk of every volume took |
-| `volumes/{name}/used` | bytes | Disk space a volume's files take, as `du -s` counts it, refreshed every `VOLUME_DISK_INTERVAL` |
+| `volumes/{name}/used` | bytes | Disk space a volume takes: the dataset's own usage when the volume is a ZFS dataset, else a `du -s` walk. Refreshed every `VOLUME_DISK_INTERVAL` |
 | `containers/{name}/cpu/percent` | percent | Container CPU usage across all host cores (0..cores*100) |
 | `containers/{name}/ram/used` | bytes | Container memory in use, excluding page cache |
 | `containers/{name}/ram/percent` | percent | Container memory as a share of its limit |

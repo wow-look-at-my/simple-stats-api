@@ -147,9 +147,41 @@ func (s *VolumesSource) apply() error {
 	return fmt.Errorf("volumes: %s", strings.Join(msgs, "; "))
 }
 
+// zfsSuperMagic is the statfs f_type of a ZFS dataset.
+const zfsSuperMagic = 0x2fc12fc1
+
+// datasetUsed gives the used bytes of a volume that is its own ZFS dataset.
+// ZFS reports a dataset's own usage through statfs, so no walk is necessary.
+func datasetUsed(st *unix.Statfs_t, dataDev, volumesDev uint64) (uint64, bool) {
+	if st.Type != zfsSuperMagic || dataDev == volumesDev || st.Bfree > st.Blocks {
+		return 0, false
+	}
+	return (st.Blocks - st.Bfree) * uint64(st.Bsize), true
+}
+
+// volumeUsage reads a dataset's usage from ZFS, and walks the files otherwise.
+func volumeUsage(data string, volumesDev uint64) (uint64, error) {
+	var st unix.Stat_t
+	if err := unix.Stat(data, &st); err != nil {
+		return 0, err
+	}
+	var fs unix.Statfs_t
+	if err := unix.Statfs(data, &fs); err != nil {
+		return 0, err
+	}
+	if used, ok := datasetUsed(&fs, uint64(st.Dev), volumesDev); ok {
+		return used, nil
+	}
+	return diskUsage(data)
+}
+
 // walkVolumes sizes every volume in dir, one after the other.
 func walkVolumes(dir string) volumeWalk {
 	start := time.Now()
+	var root unix.Stat_t
+	if err := unix.Stat(dir, &root); err != nil {
+		return volumeWalk{err: err}
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return volumeWalk{err: err}
@@ -165,7 +197,7 @@ func walkVolumes(dir string) volumeWalk {
 			log.Printf("volumes: %q skipped: its name cannot be a metric path segment", name)
 			continue
 		}
-		if size, err := diskUsage(data); err != nil {
+		if size, err := volumeUsage(data, uint64(root.Dev)); err != nil {
 			out.failed[name] = err
 		} else {
 			out.sizes[name] = size

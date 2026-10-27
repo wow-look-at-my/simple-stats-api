@@ -63,6 +63,20 @@ func TestDiskUsageCountsEveryBlockOnce(t *testing.T) {
 	assert.Equal(t, want, got, "the hard link counts once and the symlink is not followed")
 }
 
+func TestDatasetUsed(t *testing.T) {
+	zfs := unix.Statfs_t{Type: zfsSuperMagic, Bsize: 4096, Blocks: 100, Bfree: 40}
+	used, ok := datasetUsed(&zfs, 2, 1)
+	assert.True(t, ok, "a ZFS volume on its own device is a dataset")
+	assert.Equal(t, uint64(60*4096), used)
+
+	_, ok = datasetUsed(&zfs, 1, 1)
+	assert.False(t, ok, "a volume on the device of the volumes directory needs a walk")
+
+	ext4 := unix.Statfs_t{Type: 0xef53, Bsize: 4096, Blocks: 100, Bfree: 40}
+	_, ok = datasetUsed(&ext4, 2, 1)
+	assert.False(t, ok, "statfs of another mount reports the whole filesystem")
+}
+
 func TestDiskUsageMissingRoot(t *testing.T) {
 	_, err := diskUsage(filepath.Join(t.TempDir(), "gone"))
 	assert.Error(t, err)
