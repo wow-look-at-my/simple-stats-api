@@ -108,12 +108,12 @@ func NewVolumesSource(reg *metrics.Registry, root string, interval time.Duration
 		watch: func(dir string, paths []string, mark func(string), all func(), lower func() error) (closer, error) {
 			return watchVolumes(dir, paths, mark, all, lower)
 		},
-		used: map[string]*metrics.VariableMetric{},
+		used:   map[string]*metrics.VariableMetric{},
 		ctx:    ctx,
 		cancel: cancel,
 		stop:   make(chan struct{}),
-		wake: make(chan struct{}, 1),
-		vols: map[string]*volState{},
+		wake:   make(chan struct{}, 1),
+		vols:   map[string]*volState{},
 	}, nil
 }
 
