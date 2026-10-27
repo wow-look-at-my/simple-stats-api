@@ -16,6 +16,8 @@ services:
         CMD ["/app/stats-api"]
     container_name: system-stats-api
     restart: unless-stopped
+    cap_add:
+      - SYS_NICE
     ports:
       - "3847:3847"
     volumes:

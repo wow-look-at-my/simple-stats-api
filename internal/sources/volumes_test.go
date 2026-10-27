@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/wow-look-at-my/go-containers/set"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
@@ -34,13 +35,12 @@ func volumePaths(reg *metrics.Registry) []string {
 	return out
 }
 
-// syncVolumes runs every walk inline, so one Update both walks and the next applies.
+// syncVolumes never starts the worker. The test runs each pass itself.
 func syncVolumes(t *testing.T, reg *metrics.Registry, root string) *VolumesSource {
 	t.Helper()
 	s, err := NewVolumesSource(reg, root, time.Second)
 	require.NoError(t, err)
-	s.spawn = func(f func()) { f() }
-	s.clock = secondTicker()
+	s.spawn = func(func()) {}
 	return s
 }
 
@@ -109,9 +109,10 @@ func TestVolumesSource(t *testing.T) {
 	s := syncVolumes(t, reg, root)
 	assert.Empty(t, volumePaths(reg), "nothing is registered before a walk")
 
-	require.NoError(t, s.Update(context.Background()), "the first update starts the walk")
+	require.NoError(t, s.Update(context.Background()))
 	assert.Empty(t, volumePaths(reg))
-	require.NoError(t, s.Update(context.Background()), "the second update applies it")
+	s.pass()
+	require.NoError(t, s.Update(context.Background()), "the update applies the pass")
 	assert.ElementsMatch(t, []string{"volumes/ws-one/used", "volumes/ws-two/used"}, volumePaths(reg), "an all-digit name is skipped")
 
 	one, _ := metricValue(t, reg, "volumes/ws-one/used")
@@ -124,59 +125,79 @@ func TestVolumesSource(t *testing.T) {
 	_, ok := metricValue(t, reg, "docker/volume_scan")
 	assert.True(t, ok)
 
-	// A removed volume loses its metric on the next applied walk.
+	// A removed volume loses its metric at the end of the next pass.
 	require.NoError(t, os.RemoveAll(filepath.Join(vols, "ws-two")))
-	require.NoError(t, s.Update(context.Background()), "this applies the walk from before the removal")
+	s.pass()
 	require.NoError(t, s.Update(context.Background()))
 	assert.ElementsMatch(t, []string{"volumes/ws-one/used"}, volumePaths(reg))
 
 	// An unreadable volumes directory removes the whole category.
 	require.NoError(t, os.RemoveAll(vols))
-	require.NoError(t, s.Update(context.Background()))
+	s.pass()
 	assert.Error(t, s.Update(context.Background()))
 	assert.Empty(t, volumePaths(reg))
 	_, ok = metricValue(t, reg, "docker/volumes")
 	assert.False(t, ok)
 }
 
-func TestVolumesSourceWalksOnlyWhenDue(t *testing.T) {
-	reg := testRegistry()
-	s, err := NewVolumesSource(reg, t.TempDir(), time.Minute)
-	require.NoError(t, err)
-	var walks int
-	s.spawn = func(f func()) { walks++; f() }
-	now := time.Unix(0, 0)
-	s.clock = func() time.Time { return now }
-
-	s.Update(context.Background())
-	s.Update(context.Background())
-	assert.Equal(t, 1, walks, "a walk that ended under a minute ago is not repeated")
-	now = now.Add(time.Minute)
-	s.Update(context.Background())
-	assert.Equal(t, 2, walks)
+// Only one worker ever walks: every Update after the first starts nothing.
+func TestVolumesSourceStartsOneWorker(t *testing.T) {
+	s := syncVolumes(t, testRegistry(), t.TempDir())
+	var spawns int
+	s.spawn = func(func()) { spawns++ }
+	for i := 0; i < 3; i++ {
+		s.Update(context.Background())
+	}
+	assert.Equal(t, 1, spawns)
 }
 
-// A walk that takes longer than the interval must not start again at once.
-func TestVolumesSourceWaitsAfterASlowWalk(t *testing.T) {
+// The worker waits the full interval after each pass, and stops on Close.
+func TestVolumesSourceWorkerLoop(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "volumes", "ws", "_data"), 0o755))
 	reg := testRegistry()
-	s, err := NewVolumesSource(reg, t.TempDir(), time.Minute)
+	s, err := NewVolumesSource(reg, root, time.Minute)
 	require.NoError(t, err)
-	now := time.Unix(0, 0)
-	s.clock = func() time.Time { return now }
-	var walks int
-	s.spawn = func(f func()) {
-		walks++
-		now = now.Add(2 * time.Minute)
-		f()
+	var lowered bool
+	s.lower = func() error { lowered = true; return nil }
+	var waits []time.Duration
+	s.sleep = func(d time.Duration) bool {
+		waits = append(waits, d)
+		return len(waits) < 2
 	}
+	done := make(chan struct{})
+	go func() { s.run(); close(done) }()
+	<-done
 
+	assert.True(t, lowered, "the worker lowers its priority before it walks")
+	assert.Equal(t, []time.Duration{time.Minute, time.Minute}, waits, "each pass is followed by the interval")
+	require.NoError(t, s.Update(context.Background()))
+	assert.ElementsMatch(t, []string{"volumes/ws/used"}, volumePaths(reg))
+}
+
+// Close ends the wait between passes at once.
+func TestVolumesSourceCloseStopsTheWait(t *testing.T) {
+	s := syncVolumes(t, testRegistry(), t.TempDir())
+	require.NoError(t, s.Close())
+	require.NoError(t, s.Close(), "a second Close is safe")
+	assert.False(t, s.wait(time.Hour))
+}
+
+// A worker that cannot lower its priority does not walk, and every tick says so.
+func TestVolumesSourceRefusesToWalkAtNormalPriority(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "volumes", "ws", "_data"), 0o755))
+	reg := testRegistry()
+	s := syncVolumes(t, reg, root)
+	s.lower = func() error { return os.ErrPermission }
+	done := make(chan struct{})
+	s.spawn = func(f func()) { go func() { f(); close(done) }() }
 	s.Update(context.Background())
-	now = now.Add(30 * time.Second)
-	s.Update(context.Background())
-	assert.Equal(t, 1, walks, "the interval counts from the end of the walk")
-	now = now.Add(30 * time.Second)
-	s.Update(context.Background())
-	assert.Equal(t, 2, walks)
+	<-done
+	for i := 0; i < 2; i++ {
+		assert.ErrorContains(t, s.Update(context.Background()), "cannot lower its priority")
+	}
+	assert.Empty(t, volumePaths(reg))
 }
 
 func TestVolumesSourceRejectsZeroInterval(t *testing.T) {
@@ -187,7 +208,9 @@ func TestVolumesSourceRejectsZeroInterval(t *testing.T) {
 func TestVolumesSourceReportsAFailedVolume(t *testing.T) {
 	reg := testRegistry()
 	s := syncVolumes(t, reg, t.TempDir())
-	s.done = &volumeWalk{sizes: map[string]uint64{"ok": 10}, failed: map[string]error{"bad": os.ErrPermission}}
+	s.post(volumeEvent{name: "ok", size: 10})
+	s.post(volumeEvent{name: "bad", err: os.ErrPermission})
+	s.post(volumeEvent{passEnd: true, seen: set.Of("ok", "bad")})
 	err := s.apply()
 	assert.ErrorContains(t, err, "bad")
 	assert.ElementsMatch(t, []string{"volumes/ok/used"}, volumePaths(reg))

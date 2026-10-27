@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -20,128 +21,197 @@ import (
 	"github.com/wow-look-at-my/go-containers/set"
 	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/priority"
 )
 
-// DefaultVolumeDiskInterval is the pause between the end of one walk and the start of the next.
+// DefaultVolumeDiskInterval is the pause between the end of one pass over the volumes and the start of the next.
 const DefaultVolumeDiskInterval = 5 * time.Minute
 
 // VolumesSource reports the disk use of each Docker volume under the data root.
-// A walk stats every file, so it runs on one background goroutine. The next walk
-// starts an interval after the last one ends, so walks never run back to back.
+// One worker goroutine, locked to one OS thread, does all the walks. It sizes
+// the volumes one at a time and publishes each size when it is done. More files
+// make a pass slower. They never add a thread.
 type VolumesSource struct {
 	reg      *metrics.Registry
 	dir      string
 	interval time.Duration
 	spawn    func(func())
-	clock    func() time.Time
+	sleep    func(time.Duration) bool
+	lower    func() error
 
 	used  map[string]*metrics.VariableMetric
 	count *metrics.VariableMetric
 	took  *metrics.VariableMetric
 
-	mu       sync.Mutex
-	busy     bool
-	finished time.Time
-	done     *volumeWalk
+	start  sync.Once
+	closer sync.Once
+	stop   chan struct{}
+
+	mu      sync.Mutex
+	pending []volumeEvent
+	dead    error // set when the worker could not start; every tick reports it
 }
 
-// volumeWalk is one finished walk of the volumes directory, not yet applied.
-type volumeWalk struct {
-	sizes  map[string]uint64
-	failed map[string]error
-	took   time.Duration
-	err    error
+// volumeEvent is one result from the worker that a tick has not applied yet.
+// A pass end carries the names the pass saw.
+type volumeEvent struct {
+	name string
+	size uint64
+	err  error
+
+	passEnd bool
+	seen    set.Set[string]
+	took    time.Duration
+	passErr error
 }
 
 // NewVolumesSource reads the volumes under root/volumes. It registers nothing
-// until the first walk finishes.
+// until the worker sizes the first volume.
 func NewVolumesSource(reg *metrics.Registry, root string, interval time.Duration) (*VolumesSource, error) {
 	if interval <= 0 {
 		return nil, fmt.Errorf("volume disk interval must be positive, got %s", interval)
 	}
-	return &VolumesSource{
+	s := &VolumesSource{
 		reg:      reg,
 		dir:      filepath.Join(root, "volumes"),
 		interval: interval,
 		spawn:    func(f func()) { go f() },
-		clock:    time.Now,
+		lower:    priority.Background,
 		used:     map[string]*metrics.VariableMetric{},
-	}, nil
-}
-
-// Update applies the newest finished walk and starts the next one when it is due.
-func (s *VolumesSource) Update(_ context.Context) error {
-	err := s.apply()
-	s.startWalk()
-	return err
-}
-
-func (s *VolumesSource) startWalk() {
-	now := s.clock()
-	s.mu.Lock()
-	due := !s.busy && (s.finished.IsZero() || now.Sub(s.finished) >= s.interval)
-	if due {
-		s.busy = true
+		stop:     make(chan struct{}),
 	}
-	s.mu.Unlock()
-	if !due {
+	s.sleep = s.wait
+	return s, nil
+}
+
+// Update starts the worker on the first tick and applies what it reported since.
+func (s *VolumesSource) Update(_ context.Context) error {
+	s.start.Do(func() { s.spawn(s.run) })
+	return s.apply()
+}
+
+// run is the worker. It does a pass, waits the interval, and repeats until Close.
+// It holds its thread and never unlocks it: the runtime then destroys the
+// thread when run returns, so the idle priority never reaches other goroutines.
+func (s *VolumesSource) run() {
+	runtime.LockOSThread()
+	if err := s.lower(); err != nil {
+		s.mu.Lock()
+		s.dead = fmt.Errorf("volumes: walker not started, it cannot lower its priority: %w", err)
+		s.mu.Unlock()
 		return
 	}
-	s.spawn(func() {
-		w := walkVolumes(s.dir)
-		s.mu.Lock()
-		s.done = &w
-		s.busy, s.finished = false, s.clock()
-		s.mu.Unlock()
-	})
+	for {
+		s.pass()
+		if !s.sleep(s.interval) {
+			return
+		}
+	}
 }
 
-// apply feeds one finished walk. A volume the walk could not size loses its
-// metric, because its last size would read as live.
+// wait sleeps for d, and returns false when Close stops the worker first.
+func (s *VolumesSource) wait(d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-s.stop:
+		return false
+	}
+}
+
+func (s *VolumesSource) post(e volumeEvent) {
+	s.mu.Lock()
+	s.pending = append(s.pending, e)
+	s.mu.Unlock()
+}
+
+// pass sizes every volume in the directory, one after the other, and posts
+// each result as soon as it has it.
+func (s *VolumesSource) pass() {
+	start := time.Now()
+	var root unix.Stat_t
+	if err := unix.Stat(s.dir, &root); err != nil {
+		s.post(volumeEvent{passEnd: true, passErr: err})
+		return
+	}
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		s.post(volumeEvent{passEnd: true, passErr: err})
+		return
+	}
+	seen := set.New[string]()
+	for _, e := range entries {
+		data := filepath.Join(s.dir, e.Name(), "_data")
+		if !e.IsDir() || !isDir(data) {
+			continue
+		}
+		name := e.Name()
+		if !validSegment(name) {
+			log.Printf("volumes: %q skipped: its name cannot be a metric path segment", name)
+			continue
+		}
+		seen.Add(name)
+		size, err := volumeUsage(data, uint64(root.Dev))
+		s.post(volumeEvent{name: name, size: size, err: err})
+	}
+	s.post(volumeEvent{passEnd: true, seen: seen, took: time.Since(start)})
+}
+
+// apply feeds the worker's results in order. A volume the worker could not
+// size loses its metric, because its last size would read as live.
 func (s *VolumesSource) apply() error {
 	s.mu.Lock()
-	w := s.done
-	s.done = nil
+	events := s.pending
+	s.pending = nil
+	dead := s.dead
 	s.mu.Unlock()
-	if w == nil {
-		return nil
+	if dead != nil {
+		return dead
 	}
-	if w.err != nil {
-		s.reg.RemovePrefix(strings.TrimSuffix(client.VolumesPrefix, "/"))
-		s.reg.RemovePrefix(client.DockerVolumes)
-		s.reg.RemovePrefix(client.DockerVolumeScan)
-		s.used, s.count, s.took = map[string]*metrics.VariableMetric{}, nil, nil
-		return fmt.Errorf("volumes: %w", w.err)
-	}
-	if s.count == nil {
-		s.count = s.reg.NewVariable(client.DockerVolumes, metrics.ValueTypeCount, nil).
-			WithDescription("Docker volumes under the data root")
-		s.took = s.reg.NewVariable(client.DockerVolumeScan, metrics.ValueTypeSeconds, nil).
-			WithDescription("Time the last walk of every volume took")
-	}
-	s.count.UpdateValue(float64(len(w.sizes) + len(w.failed)))
-	s.took.UpdateValue(w.took.Seconds())
-	for name := range s.used {
-		if _, ok := w.sizes[name]; !ok {
-			s.reg.RemovePrefix(client.VolumePrefix(name))
-			delete(s.used, name)
+	var msgs []string
+	for _, e := range events {
+		switch {
+		case e.passErr != nil:
+			s.reg.RemovePrefix(strings.TrimSuffix(client.VolumesPrefix, "/"))
+			s.reg.RemovePrefix(client.DockerVolumes)
+			s.reg.RemovePrefix(client.DockerVolumeScan)
+			s.used, s.count, s.took = map[string]*metrics.VariableMetric{}, nil, nil
+			msgs = append(msgs, e.passErr.Error())
+		case e.passEnd:
+			for name := range s.used {
+				if !e.seen.Contains(name) {
+					s.reg.RemovePrefix(client.VolumePrefix(name))
+					delete(s.used, name)
+				}
+			}
+			if s.count == nil {
+				s.count = s.reg.NewVariable(client.DockerVolumes, metrics.ValueTypeCount, nil).
+					WithDescription("Docker volumes under the data root")
+				s.took = s.reg.NewVariable(client.DockerVolumeScan, metrics.ValueTypeSeconds, nil).
+					WithDescription("Time the last pass over every volume took")
+			}
+			s.count.UpdateValue(float64(e.seen.Len()))
+			s.took.UpdateValue(e.took.Seconds())
+		case e.err != nil:
+			if _, ok := s.used[e.name]; ok {
+				s.reg.RemovePrefix(client.VolumePrefix(e.name))
+				delete(s.used, e.name)
+			}
+			msgs = append(msgs, e.name+": "+e.err.Error())
+		default:
+			m, ok := s.used[e.name]
+			if !ok {
+				m = s.reg.NewVariable(client.VolumeUsed(e.name), metrics.ValueTypeBytes, nil).
+					WithDescription("Disk space the volume takes")
+				s.used[e.name] = m
+			}
+			m.UpdateValue(float64(e.size))
 		}
 	}
-	for name, size := range w.sizes {
-		m, ok := s.used[name]
-		if !ok {
-			m = s.reg.NewVariable(client.VolumeUsed(name), metrics.ValueTypeBytes, nil).
-				WithDescription("Disk space the volume's files take")
-			s.used[name] = m
-		}
-		m.UpdateValue(float64(size))
-	}
-	if len(w.failed) == 0 {
+	if len(msgs) == 0 {
 		return nil
-	}
-	msgs := make([]string, 0, len(w.failed))
-	for name, err := range w.failed {
-		msgs = append(msgs, name+": "+err.Error())
 	}
 	sort.Strings(msgs)
 	return fmt.Errorf("volumes: %s", strings.Join(msgs, "; "))
@@ -173,38 +243,6 @@ func volumeUsage(data string, volumesDev uint64) (uint64, error) {
 		return used, nil
 	}
 	return diskUsage(data)
-}
-
-// walkVolumes sizes every volume in dir, one after the other.
-func walkVolumes(dir string) volumeWalk {
-	start := time.Now()
-	var root unix.Stat_t
-	if err := unix.Stat(dir, &root); err != nil {
-		return volumeWalk{err: err}
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return volumeWalk{err: err}
-	}
-	out := volumeWalk{sizes: map[string]uint64{}, failed: map[string]error{}}
-	for _, e := range entries {
-		data := filepath.Join(dir, e.Name(), "_data")
-		if !e.IsDir() || !isDir(data) {
-			continue
-		}
-		name := e.Name()
-		if !validSegment(name) {
-			log.Printf("volumes: %q skipped: its name cannot be a metric path segment", name)
-			continue
-		}
-		if size, err := volumeUsage(data, uint64(root.Dev)); err != nil {
-			out.failed[name] = err
-		} else {
-			out.sizes[name] = size
-		}
-	}
-	out.took = time.Since(start)
-	return out
 }
 
 func isDir(path string) bool {
@@ -288,4 +326,8 @@ func (w *usageWalk) dir(path string) {
 	}
 }
 
-func (s *VolumesSource) Close() error { return nil }
+// Close stops the worker after its current pass.
+func (s *VolumesSource) Close() error {
+	s.closer.Do(func() { close(s.stop) })
+	return nil
+}
