@@ -267,7 +267,7 @@ CI removes this file before starting the container since GitHub Actions runners 
 | `DISK_PATH` | `/host/mnt/user` (falls back to `/mnt/user`) | Filesystem to report usage for |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Docker daemon socket for per-container metrics |
 | `DOCKER_ROOT_PATH` | unset (compose sets `/host/var/lib/docker`) | Docker data root to report `docker/disk/*` for |
-| `CONTAINER_DISK_INTERVAL` | `60` | Seconds from the end of one container size refresh to the start of the next (accepts fractions) |
+| `CONTAINER_DISK_INTERVAL` | `60` | Seconds between container size refreshes (accepts fractions) |
 | `VOLUME_DISK_INTERVAL` | `300` | Seconds from the end of one volume walk to the start of the next (accepts fractions) |
 | `SAMPLE_INTERVAL` | `1` | Seconds between sample ticks (accepts fractions) |
 | `HISTORY_SIZE` | `300` | Samples retained per metric |

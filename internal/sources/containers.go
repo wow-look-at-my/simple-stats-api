@@ -64,13 +64,13 @@ type ContainersSource struct {
 	running *metrics.VariableMetric
 	byID    map[string]*containerMetrics
 
-	// Writable-layer sizes refresh in the background diskInterval after the last refresh ends, so a slow layer walk never holds up a tick.
+	// Writable-layer sizes refresh in the background every diskInterval, so a slow layer walk never holds up a tick.
 	sizeClient   *dockerClient
 	diskInterval time.Duration
 	spawn        func(func())
 	sizeMu       sync.Mutex
 	sizeBusy     bool
-	sizeFinished time.Time
+	sizeStarted  time.Time
 	sizeDone     *sizeRefresh
 }
 
@@ -83,7 +83,7 @@ type sizeRefresh struct {
 // DefaultDockerSocket is where the daemon listens on a stock install.
 const DefaultDockerSocket = "/var/run/docker.sock"
 
-// DefaultContainerDiskInterval is the pause between the end of one size listing and the start of the next.
+// DefaultContainerDiskInterval is how often writable-layer sizes refresh.
 const DefaultContainerDiskInterval = time.Minute
 
 // NewContainersSource registers the docker/containers count. A missing socket is
@@ -125,7 +125,7 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 		s.reg.RemovePrefix(client.DockerContainers)
 		s.running = nil
 		s.sizeMu.Lock()
-		s.sizeDone, s.sizeFinished = nil, time.Time{}
+		s.sizeDone, s.sizeStarted = nil, time.Time{}
 		s.sizeMu.Unlock()
 		return fmt.Errorf("docker: list containers: %w", err)
 	}
@@ -231,12 +231,12 @@ func (s *ContainersSource) applySizes() error {
 }
 
 // startSizeRefresh starts a size listing when diskInterval has passed since the
-// last one ended and none is running.
+// last one started and none is running.
 func (s *ContainersSource) startSizeRefresh(ctx context.Context, now time.Time) {
 	s.sizeMu.Lock()
-	due := !s.sizeBusy && (s.sizeFinished.IsZero() || now.Sub(s.sizeFinished) >= s.diskInterval)
+	due := !s.sizeBusy && (s.sizeStarted.IsZero() || now.Sub(s.sizeStarted) >= s.diskInterval)
 	if due {
-		s.sizeBusy = true
+		s.sizeBusy, s.sizeStarted = true, now
 	}
 	s.sizeMu.Unlock()
 	if !due {
@@ -246,7 +246,7 @@ func (s *ContainersSource) startSizeRefresh(ctx context.Context, now time.Time) 
 		sizes, err := s.sizeClient.writableSizes(ctx)
 		s.sizeMu.Lock()
 		s.sizeDone = &sizeRefresh{sizes: sizes, err: err}
-		s.sizeBusy, s.sizeFinished = false, s.clock()
+		s.sizeBusy = false
 		s.sizeMu.Unlock()
 	})
 }
