@@ -239,6 +239,8 @@ The container uses a multi-stage build:
 ### Resource Limits
 
 - Memory: 64 MiB limit (typical usage ~3.5 MiB)
+- Priority: the server runs at nice -10 so it answers on a loaded host. Compose grants `CAP_SYS_NICE` for this. Without it, the log shows an error and the server runs at normal priority.
+- Volume sizes come from one worker thread in the idle CPU and I/O classes. A larger volume set makes a pass slower, not heavier.
 
 ### GPU Support
 
