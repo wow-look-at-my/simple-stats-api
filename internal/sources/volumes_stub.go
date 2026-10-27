@@ -11,8 +11,8 @@ import (
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
-// DefaultVolumeDiskInterval is how often the volume sizes refresh.
-const DefaultVolumeDiskInterval = 60 * time.Second
+// DefaultVolumeDiskInterval is the target time between sizings of one volume.
+const DefaultVolumeDiskInterval = 5 * time.Minute
 
 // VolumesSource is a no-op stub on non-Linux platforms.
 type VolumesSource struct{}
