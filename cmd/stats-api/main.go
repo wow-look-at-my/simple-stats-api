@@ -15,12 +15,20 @@ import (
 
 	"github.com/wow-look-at-my/simple-stats-api/internal/api"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
+	"github.com/wow-look-at-my/simple-stats-api/internal/priority"
 	"github.com/wow-look-at-my/simple-stats-api/internal/sources"
 )
 
 const defaultPort = "3847"
 
+// serverNice keeps the HTTP server and the sampler responsive on a loaded host.
+const serverNice = -10
+
 func main() {
+	// Before any other goroutine starts, so every later thread copies the setting.
+	if err := priority.Raise(serverNice); err != nil {
+		log.Printf("ERROR: server priority not raised, it runs at normal priority and can lag under load (grant CAP_SYS_NICE): %v", err)
+	}
 	port := envOr("PORT", defaultPort)
 	procPath := envOr("HOST_PROC", "/proc")
 

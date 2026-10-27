@@ -1,3 +1,5 @@
+# GPU-capable deployment of the stats API.
+
 services:
   stats-api:
     build:
@@ -16,6 +18,11 @@ services:
         CMD ["/app/stats-api"]
     container_name: system-stats-api
     restart: unless-stopped
+    cap_add:
+      - SYS_NICE
+      # fanotify filesystem marks and handle lookups; without them volumes are walked on a timer.
+      - SYS_ADMIN
+      - DAC_READ_SEARCH
     ports:
       - "3847:3847"
     volumes:

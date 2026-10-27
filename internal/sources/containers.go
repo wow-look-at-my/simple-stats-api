@@ -84,7 +84,7 @@ type sizeRefresh struct {
 const DefaultDockerSocket = "/var/run/docker.sock"
 
 // DefaultContainerDiskInterval is how often writable-layer sizes refresh.
-const DefaultContainerDiskInterval = 15 * time.Second
+const DefaultContainerDiskInterval = time.Minute
 
 // NewContainersSource registers the docker/containers count. A missing socket is
 // an error, so the caller leaves the whole category out.

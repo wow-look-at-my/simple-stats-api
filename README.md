@@ -126,8 +126,8 @@ All origins, methods, and headers are allowed.
 | `docker/disk/total` | bytes | Capacity of the filesystem at `DOCKER_ROOT_PATH` |
 | `docker/disk/percent` | percent | Usage percentage of the filesystem at `DOCKER_ROOT_PATH` |
 | `docker/volumes` | count | Volumes under `DOCKER_ROOT_PATH/volumes` |
-| `docker/volume_scan` | seconds | Time the last walk of every volume took |
-| `volumes/{name}/used` | bytes | Disk space a volume's files take, as `du -s` counts it, refreshed every `VOLUME_DISK_INTERVAL` |
+| `docker/volume_scan` | seconds | Time the most recent volume sizing took |
+| `volumes/{name}/used` | bytes | Disk space a volume takes: the dataset's own usage when the volume is a ZFS dataset, else a `du -s` walk. Target refresh: `VOLUME_DISK_INTERVAL` |
 | `containers/{name}/cpu/percent` | percent | Container CPU usage across all host cores (0..cores*100) |
 | `containers/{name}/ram/used` | bytes | Container memory in use, excluding page cache |
 | `containers/{name}/ram/percent` | percent | Container memory as a share of its limit |
@@ -239,6 +239,8 @@ The container uses a multi-stage build:
 ### Resource Limits
 
 - Memory: 64 MiB limit (typical usage ~3.5 MiB)
+- Priority: the server runs at nice -10 so it answers on a loaded host. Compose grants `CAP_SYS_NICE` for this. Without it, the log shows an error and the server runs at normal priority.
+- Volume sizes come from threads in the idle CPU and I/O classes. A ZFS dataset volume is one `statfs` call. With `CAP_SYS_ADMIN` and `CAP_DAC_READ_SEARCH`, a fanotify watch per filesystem says which volume changed, and only that volume is walked again (plus once a day). Without them, one thread walks each volume in turn. A larger volume set makes the sizes older, not the load heavier.
 
 ### GPU Support
 
@@ -267,8 +269,8 @@ CI removes this file before starting the container since GitHub Actions runners 
 | `DISK_PATH` | `/host/mnt/user` (falls back to `/mnt/user`) | Filesystem to report usage for |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Docker daemon socket for per-container metrics |
 | `DOCKER_ROOT_PATH` | unset (compose sets `/host/var/lib/docker`) | Docker data root to report `docker/disk/*` for |
-| `CONTAINER_DISK_INTERVAL` | `15` | Seconds between container size refreshes (accepts fractions) |
-| `VOLUME_DISK_INTERVAL` | `60` | Seconds between volume walks (accepts fractions) |
+| `CONTAINER_DISK_INTERVAL` | `60` | Seconds between container size refreshes (accepts fractions) |
+| `VOLUME_DISK_INTERVAL` | `300` | Target seconds between two sizings of one volume; a long queue makes it wait longer (accepts fractions) |
 | `SAMPLE_INTERVAL` | `1` | Seconds between sample ticks (accepts fractions) |
 | `HISTORY_SIZE` | `300` | Samples retained per metric |
 
