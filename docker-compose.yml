@@ -2,20 +2,7 @@
 
 services:
   stats-api:
-    build:
-      context: .
-      dockerfile_inline: |
-        FROM golang:1.26 AS builder
-        WORKDIR /app
-        COPY go.mod go.sum ./
-        RUN go mod download
-        COPY . .
-        RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /stats-api ./cmd/stats-api
-
-        FROM nvidia/cuda:12.6.3-base-ubuntu24.04
-        WORKDIR /app
-        COPY --from=builder /stats-api /app/stats-api
-        CMD ["/app/stats-api"]
+    image: oci.pazer.build/simple-stats-api:latest
     container_name: system-stats-api
     restart: unless-stopped
     cap_add:
@@ -37,5 +24,10 @@ services:
       - NVIDIA_DRIVER_CAPABILITIES=utility
     deploy:
       resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
         limits:
           memory: 64M

@@ -218,14 +218,13 @@ internal/
 dats/
   api.dats                   # HTTP contract tests against the built binary
   with-server.sh             # starts the binary on a port for one test
-docker-compose.yml           # GPU-capable container build and runtime configuration
+Dockerfile                   # The published image: ubuntu plus the binary CI built
+docker-compose.yml           # GPU-capable runtime configuration
 ```
 
 ## Docker (GPU deployment)
 
-The container uses a multi-stage build:
-1. **Builder**: `golang:1.26` compiles a static binary (`CGO_ENABLED=0`)
-2. **Runtime**: `nvidia/cuda:12.6.3-base-ubuntu24.04`. The NVIDIA runtime mounts `nvidia-smi` into it
+CI publishes the image to buildhost as `oci.pazer.build/simple-stats-api`, after the build passes. It is `ubuntu:24.04` plus the tested binary. The NVIDIA hook mounts `nvidia-smi` into it, and Ubuntu supplies the glibc that `nvidia-smi` needs. buildhost's synthesized `simple-stats-api/stats-api` image has no glibc, so it reports no GPU metrics.
 
 ### Volumes
 
@@ -244,21 +243,7 @@ The container uses a multi-stage build:
 
 ### GPU Support
 
-Default via `docker-compose.override.yml` enables NVIDIA GPU metrics, which adds the GPU device reservation. The override file contents:
-
-```yaml
-services:
-  stats-api:
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
-```
-
-CI removes this file before starting the container since GitHub Actions runners do not have NVIDIA drivers. Without it, the container runs normally but GPU metrics are not collected.
+`docker-compose.yml` reserves the GPU under `deploy.resources.reservations.devices`. On a host without NVIDIA drivers, remove that reservation. The container then runs normally but collects no GPU metrics.
 
 ### Environment Variables
 
