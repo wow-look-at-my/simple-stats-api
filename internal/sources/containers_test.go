@@ -208,6 +208,60 @@ func TestContainersSourceLifecycle(t *testing.T) {
 	assert.Equal(t, 1.0, v)
 }
 
+// A recreated container keeps its name under a new ID, and a single listing can
+// be the first to show the change.
+func TestContainersSourceRecreatedWithSameName(t *testing.T) {
+	d := &fakeDaemon{
+		containers: []dockerContainer{{ID: "old", Names: []string{"/web"}, State: "running"}},
+		stats: map[string]dockerStats{
+			"old": statsAt(0, 1, 100, 0, 0, 0, 0, 1),
+			"new": statsAt(0, 1, 200, 0, 0, 0, 0, 1),
+		},
+	}
+	reg := testRegistry()
+	s, err := NewContainersSource(reg, d.serve(t), 2, nil, DefaultContainerDiskInterval)
+	require.NoError(t, err)
+	require.NoError(t, s.Update(context.Background()))
+
+	d.mu.Lock()
+	d.containers = []dockerContainer{{ID: "new", Names: []string{"/web"}, State: "running"}}
+	d.mu.Unlock()
+	require.NoError(t, s.Update(context.Background()))
+	v, ok := metricValue(t, reg, "containers/web/ram/used")
+	require.True(t, ok)
+	assert.Equal(t, 200.0, v, "the metrics belong to the new container")
+	v, _ = metricValue(t, reg, "docker/containers")
+	assert.Equal(t, 1.0, v)
+}
+
+// Compose renames the old container while it creates the replacement, so the
+// name can move between two listed IDs.
+func TestContainersSourceNameMovesToNewContainer(t *testing.T) {
+	d := &fakeDaemon{
+		containers: []dockerContainer{{ID: "old", Names: []string{"/web"}, State: "running"}},
+		stats: map[string]dockerStats{
+			"old": statsAt(0, 1, 100, 0, 0, 0, 0, 1),
+			"new": statsAt(0, 1, 200, 0, 0, 0, 0, 1),
+		},
+	}
+	reg := testRegistry()
+	s, err := NewContainersSource(reg, d.serve(t), 2, nil, DefaultContainerDiskInterval)
+	require.NoError(t, err)
+	require.NoError(t, s.Update(context.Background()))
+
+	d.mu.Lock()
+	d.containers = []dockerContainer{
+		{ID: "old", Names: []string{"/old_web"}, State: "running"},
+		{ID: "new", Names: []string{"/web"}, State: "running"},
+	}
+	d.mu.Unlock()
+	require.NoError(t, s.Update(context.Background()))
+	v, _ := metricValue(t, reg, "containers/web/ram/used")
+	assert.Equal(t, 200.0, v)
+	v, _ = metricValue(t, reg, "containers/old_web/ram/used")
+	assert.Equal(t, 100.0, v)
+}
+
 func TestContainersSourceSkipsNumericNames(t *testing.T) {
 	d := &fakeDaemon{
 		containers: []dockerContainer{
