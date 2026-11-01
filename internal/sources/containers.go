@@ -145,8 +145,7 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 		}
 		current[c.ID] = name
 	}
-	// Free paths before claiming any: a recreated container keeps its name under
-	// a new ID, and the registry panics on a path its predecessor still holds.
+	// Free paths first. A recreated container reuses its name under a new ID.
 	for id, cm := range s.byID {
 		if current[id] != cm.name {
 			s.reg.RemovePrefix(client.Container(cm.name).Prefix)

@@ -224,7 +224,7 @@ docker-compose.yml           # GPU-capable runtime configuration
 
 ## Docker (GPU deployment)
 
-CI publishes the image to buildhost as `oci.pazer.build/simple-stats-api`, after the build passes. It is `ubuntu:24.04` plus the tested binary. The NVIDIA hook mounts `nvidia-smi` into it, and Ubuntu supplies the glibc that `nvidia-smi` needs. buildhost's synthesized `simple-stats-api/stats-api` image has no glibc, so it reports no GPU metrics.
+CI publishes the image to buildhost as `oci.pazer.build/simple-stats-api`, after the build passes. It is `ubuntu:24.04` plus the tested binary. The NVIDIA hook mounts `nvidia-smi` into it. Ubuntu supplies the glibc that `nvidia-smi` needs. buildhost's synthesized `simple-stats-api/stats-api` image has no glibc. That image reports no GPU metrics.
 
 ### Volumes
 
