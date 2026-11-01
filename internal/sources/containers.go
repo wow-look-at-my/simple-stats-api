@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wow-look-at-my/go-containers/set"
 	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
@@ -134,7 +133,7 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 			WithDescription("Running containers reported by the Docker daemon")
 	}
 
-	seen := set.New[string]()
+	current := make(map[string]string, len(list))
 	for _, c := range list {
 		if c.State != "" && c.State != "running" {
 			continue
@@ -144,15 +143,18 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 			log.Printf("docker: container %q skipped: its name cannot be a metric path segment", name)
 			continue
 		}
-		seen.Add(c.ID)
-		if _, ok := s.byID[c.ID]; !ok {
-			s.byID[c.ID] = s.register(c.ID, name)
-		}
+		current[c.ID] = name
 	}
+	// Free paths first. A recreated container reuses its name under a new ID.
 	for id, cm := range s.byID {
-		if !seen.Contains(id) {
+		if current[id] != cm.name {
 			s.reg.RemovePrefix(client.Container(cm.name).Prefix)
 			delete(s.byID, id)
+		}
+	}
+	for id, name := range current {
+		if _, ok := s.byID[id]; !ok {
+			s.byID[id] = s.register(id, name)
 		}
 	}
 	s.running.UpdateValue(float64(len(s.byID)))
