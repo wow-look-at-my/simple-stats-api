@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -23,10 +24,10 @@ type fakeDaemon struct {
 	mu         sync.Mutex
 	containers []dockerContainer
 	stats      map[string]dockerStats
-	top        map[string][]int
 	listErr    bool
 	sizeErr    bool
 	sizeCalls  int
+	sizeDelay  time.Duration
 }
 
 func (d *fakeDaemon) serve(t *testing.T) string {
@@ -44,6 +45,7 @@ func (d *fakeDaemon) serve(t *testing.T) string {
 		}
 		if r.URL.Query().Get("size") == "true" {
 			d.sizeCalls++
+			time.Sleep(d.sizeDelay)
 			if d.sizeErr {
 				http.Error(w, "size walk failed", http.StatusInternalServerError)
 				return
@@ -74,12 +76,6 @@ func (d *fakeDaemon) serve(t *testing.T) string {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(st)
-		case "top":
-			rows := make([][]string, 0)
-			for _, pid := range d.top[id] {
-				rows = append(rows, []string{itoa(pid)})
-			}
-			_ = json.NewEncoder(w).Encode(dockerTop{Titles: []string{"PID"}, Processes: rows})
 		default:
 			http.NotFound(w, r)
 		}
@@ -113,6 +109,13 @@ func statsAt(cpu, system uint64, memUsage, memLimit, cache, rx, rd uint64, pids 
 	return s
 }
 
+func writeCgroup(t *testing.T, procDir string, pid int, content string) {
+	t.Helper()
+	dir := filepath.Join(procDir, itoa(pid))
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "cgroup"), []byte(content), 0o644))
+}
+
 type fakeGPU struct{ usage map[int]GPUProcessUsage }
 
 func (g fakeGPU) ProcessUsage() (map[int]GPUProcessUsage, error) { return g.usage, nil }
@@ -131,12 +134,21 @@ func TestContainersSourceLifecycle(t *testing.T) {
 	d := &fakeDaemon{
 		containers: []dockerContainer{{ID: "aaa", Names: []string{"/web"}, State: "running"}},
 		stats:      map[string]dockerStats{"aaa": statsAt(1_000_000_000, 100_000_000_000, 300<<20, 1<<30, 100<<20, 1000, 2000, 7)},
-		top:        map[string][]int{"aaa": {41, 42}},
 	}
 	sock := d.serve(t)
 	reg := testRegistry()
-	gpu := fakeGPU{usage: map[int]GPUProcessUsage{42: {SMPercent: 30, VRAMBytes: 512 << 20}}}
-	s, err := NewContainersSource(reg, sock, 8, gpu, DefaultContainerDiskInterval)
+	// Host /proc: pid 42 is in the container under cgroup v2, pid 43 under v1, pid 50 is a host process.
+	procDir := t.TempDir()
+	writeCgroup(t, procDir, 42, "0::/system.slice/docker-aaa.scope\n")
+	writeCgroup(t, procDir, 43, "12:pids:/docker/aaa\n11:memory:/docker/aaa\n")
+	writeCgroup(t, procDir, 50, "0::/user.slice/user-1000.slice\n")
+	gpu := fakeGPU{usage: map[int]GPUProcessUsage{
+		42: {SMPercent: 30, VRAMBytes: 512 << 20},
+		43: {SMPercent: 5, VRAMBytes: 1 << 20},
+		50: {SMPercent: 60, VRAMBytes: 1 << 30},
+		60: {SMPercent: 10, VRAMBytes: 1 << 20},
+	}}
+	s, err := NewContainersSource(reg, sock, procDir, 8, gpu, DefaultContainerDiskInterval)
 	require.NoError(t, err)
 	s.clock = secondTicker()
 
@@ -153,10 +165,10 @@ func TestContainersSourceLifecycle(t *testing.T) {
 	v, _ = metricValue(t, reg, "containers/web/pids")
 	assert.Equal(t, 7.0, v)
 	v, ok = metricValue(t, reg, "containers/web/gpu/utilization")
-	require.True(t, ok, "pid 42 is in the container and on the GPU")
-	assert.Equal(t, 30.0, v)
+	require.True(t, ok, "pids 42 and 43 are in the container and on the GPU")
+	assert.Equal(t, 35.0, v, "the host process and the exited one are not the container's")
 	v, _ = metricValue(t, reg, "containers/web/gpu/vram")
-	assert.Equal(t, float64(512<<20), v)
+	assert.Equal(t, float64(513<<20), v)
 
 	d.mu.Lock()
 	d.stats["aaa"] = statsAt(3_000_000_000, 108_000_000_000, 300<<20, 1<<30, 100<<20, 2000, 6000, 7)
@@ -219,7 +231,7 @@ func TestContainersSourceRecreatedWithSameName(t *testing.T) {
 		},
 	}
 	reg := testRegistry()
-	s, err := NewContainersSource(reg, d.serve(t), 2, nil, DefaultContainerDiskInterval)
+	s, err := NewContainersSource(reg, d.serve(t), t.TempDir(), 2, nil, DefaultContainerDiskInterval)
 	require.NoError(t, err)
 	require.NoError(t, s.Update(context.Background()))
 
@@ -245,7 +257,7 @@ func TestContainersSourceNameMovesToNewContainer(t *testing.T) {
 		},
 	}
 	reg := testRegistry()
-	s, err := NewContainersSource(reg, d.serve(t), 2, nil, DefaultContainerDiskInterval)
+	s, err := NewContainersSource(reg, d.serve(t), t.TempDir(), 2, nil, DefaultContainerDiskInterval)
 	require.NoError(t, err)
 	require.NoError(t, s.Update(context.Background()))
 
@@ -271,7 +283,7 @@ func TestContainersSourceSkipsNumericNames(t *testing.T) {
 		stats: map[string]dockerStats{"aaa": statsAt(0, 1, 1, 0, 0, 0, 0, 1), "bbb": statsAt(0, 1, 1, 0, 0, 0, 0, 1)},
 	}
 	reg := testRegistry()
-	s, err := NewContainersSource(reg, d.serve(t), 2, nil, DefaultContainerDiskInterval)
+	s, err := NewContainersSource(reg, d.serve(t), t.TempDir(), 2, nil, DefaultContainerDiskInterval)
 	require.NoError(t, err)
 	require.NoError(t, s.Update(context.Background()))
 	_, ok := metricValue(t, reg, "containers/12345/pids")
@@ -283,13 +295,13 @@ func TestContainersSourceSkipsNumericNames(t *testing.T) {
 }
 
 func TestNewContainersSourceMissingSocket(t *testing.T) {
-	_, err := NewContainersSource(testRegistry(), filepath.Join(t.TempDir(), "nope.sock"), 1, nil, DefaultContainerDiskInterval)
+	_, err := NewContainersSource(testRegistry(), filepath.Join(t.TempDir(), "nope.sock"), t.TempDir(), 1, nil, DefaultContainerDiskInterval)
 	require.Error(t, err)
 }
 
 func TestNewContainersSourceRejectsNonPositiveDiskInterval(t *testing.T) {
 	d := &fakeDaemon{}
-	_, err := NewContainersSource(testRegistry(), d.serve(t), 1, nil, 0)
+	_, err := NewContainersSource(testRegistry(), d.serve(t), t.TempDir(), 1, nil, 0)
 	require.Error(t, err)
 }
 
@@ -316,7 +328,7 @@ func TestContainersSourceDiskUsed(t *testing.T) {
 		stats: map[string]dockerStats{"aaa": statsAt(0, 1, 1, 0, 0, 0, 0, 1), "bbb": statsAt(0, 1, 1, 0, 0, 0, 0, 1)},
 	}
 	reg := testRegistry()
-	s, err := NewContainersSource(reg, d.serve(t), 2, nil, 3*time.Second)
+	s, err := NewContainersSource(reg, d.serve(t), t.TempDir(), 2, nil, 3*time.Second)
 	require.NoError(t, err)
 	s.clock = secondTicker()
 	s.spawn = func(f func()) { f() }
@@ -411,7 +423,7 @@ func TestContainersSourceDiskUsedBackground(t *testing.T) {
 		stats:      map[string]dockerStats{"aaa": statsAt(0, 1, 1, 0, 0, 0, 0, 1)},
 	}
 	reg := testRegistry()
-	s, err := NewContainersSource(reg, d.serve(t), 2, nil, time.Hour)
+	s, err := NewContainersSource(reg, d.serve(t), t.TempDir(), 2, nil, time.Hour)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		if s.Update(context.Background()) != nil {
@@ -423,6 +435,22 @@ func TestContainersSourceDiskUsedBackground(t *testing.T) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	assert.Equal(t, 1, d.sizeCalls, "one refresh per interval")
+}
+
+// A slow listing pushes the next one out to sizeDuty times its duration.
+func TestContainersSourceDiskUsedPacing(t *testing.T) {
+	d := &fakeDaemon{
+		containers: []dockerContainer{{ID: "aaa", Names: []string{"/web"}, State: "running", SizeRw: size(512)}},
+		stats:      map[string]dockerStats{"aaa": statsAt(0, 1, 1, 0, 0, 0, 0, 1)},
+		sizeDelay:  100 * time.Millisecond,
+	}
+	s, err := NewContainersSource(testRegistry(), d.serve(t), t.TempDir(), 2, nil, time.Second)
+	require.NoError(t, err)
+	s.spawn = func(f func()) { f() }
+	require.NoError(t, s.Update(context.Background()))
+	s.sizeMu.Lock()
+	defer s.sizeMu.Unlock()
+	assert.GreaterOrEqual(t, s.sizeGap, sizeDuty*d.sizeDelay, "a 100ms listing waits at least 2s, more than the 1s interval")
 }
 
 func TestSizesByID(t *testing.T) {
@@ -470,13 +498,6 @@ func TestDockerStatsHelpers(t *testing.T) {
 	rd, wr := s.blockTotals()
 	assert.Equal(t, uint64(11), rd)
 	assert.Equal(t, uint64(1), wr)
-
-	top := dockerTop{Titles: []string{"UID", "PID"}, Processes: [][]string{{"root", "12"}, {"root", "34"}}}
-	pids, err := top.pids()
-	require.NoError(t, err)
-	assert.Equal(t, []int{12, 34}, pids)
-	_, err = dockerTop{Titles: []string{"UID"}}.pids()
-	assert.Error(t, err)
 
 	assert.Equal(t, "web", dockerContainer{ID: "x", Names: []string{"/web"}}.name())
 	assert.Equal(t, "x", dockerContainer{ID: "x"}.name())

@@ -232,6 +232,33 @@ func TestVolumesSourceReportsAFailedVolume(t *testing.T) {
 	assert.NoError(t, s.Close(), "a second Close is safe")
 }
 
+// A walk that used CPU time c holds the next walk back by (walkDuty-1)*c.
+func TestVolumesSourceRestsAfterAWalk(t *testing.T) {
+	root := makeVolumes(t, "rest-a", "rest-b")
+	reg := testRegistry()
+	s := newTestVolumes(t, reg, root, time.Hour, noWatch)
+	var mu sync.Mutex
+	var spent time.Duration
+	s.cpu = func() time.Duration {
+		mu.Lock()
+		defer mu.Unlock()
+		spent += time.Hour
+		return spent
+	}
+	eventually(t, s, func() bool { return len(volumePaths(reg)) == 1 }, "the first walk sizes one volume")
+	time.Sleep(200 * time.Millisecond)
+	s.Update(context.Background())
+	assert.Len(t, volumePaths(reg), 1, "a walk that cost an hour of CPU holds the next one back for 19 hours")
+}
+
+func TestMissingCaps(t *testing.T) {
+	// CapEff a later bit is CAP_SYS_ADMIN, a later bit is CAP_DAC_READ_SEARCH.
+	assert.Empty(t, missingCaps("Name:\tx\nCapEff:\t0000000000200004\n"))
+	assert.Equal(t, []string{"SYS_ADMIN", "DAC_READ_SEARCH"}, missingCaps("CapEff:\t00000000a80425fb\n"), "the Docker default set has neither")
+	assert.Equal(t, []string{"DAC_READ_SEARCH"}, missingCaps("CapEff:\t0000000000200000\n"))
+	assert.Nil(t, missingCaps("Name:\tx\n"), "no CapEff line tells nothing")
+}
+
 func TestVolumesSourceRejectsZeroInterval(t *testing.T) {
 	_, err := NewVolumesSource(testRegistry(), t.TempDir(), 0)
 	assert.Error(t, err)

@@ -6,12 +6,14 @@ package sources
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +31,9 @@ const DefaultVolumeDiskInterval = 5 * time.Minute
 // volumeDriftInterval is the longest a watched volume goes without a walk, so a change the watch missed still shows up.
 const volumeDriftInterval = 24 * time.Hour
 
+// walkDuty caps the walks at 1/walkDuty of one CPU.
+const walkDuty = 20
+
 // closer is anything with a Close method.
 type closer interface{ Close() error }
 
@@ -42,6 +47,8 @@ type watchFunc func(dir string, paths []string, mark func(string), all func(), l
 //  2. With a fanotify watch: a walk when the volume changed, at most once per
 //     interval, and once per volumeDriftInterval. One walker per CPU.
 //  3. Without a watch: one walker, which revisits each volume once per interval.
+//
+// In both walk modes, the walks use at most 1/walkDuty of one CPU.
 type VolumesSource struct {
 	reg      *metrics.Registry
 	dir      string
@@ -49,6 +56,7 @@ type VolumesSource struct {
 	spawn    func(func())
 	lower    func() error
 	clock    func() time.Time
+	cpu      func() time.Duration
 	watch    watchFunc
 
 	used  map[string]*metrics.VariableMetric
@@ -105,6 +113,7 @@ func NewVolumesSource(reg *metrics.Registry, root string, interval time.Duration
 		spawn:    func(f func()) { go f() },
 		lower:    priority.Background,
 		clock:    time.Now,
+		cpu:      processCPU,
 		watch: func(dir string, paths []string, mark func(string), all func(), lower func() error) (closer, error) {
 			return watchVolumes(dir, paths, mark, all, lower)
 		},
@@ -218,7 +227,7 @@ func (s *VolumesSource) run() {
 func (s *VolumesSource) startWatch() closer {
 	var root unix.Stat_t
 	if err := unix.Stat(s.dir, &root); err != nil {
-		log.Printf("volumes: no filesystem watch (%v). One idle-priority thread walks each volume about every %s.", err, s.interval)
+		s.logNoWatch(err)
 		return nil
 	}
 	paths := []string{s.dir}
@@ -238,14 +247,56 @@ func (s *VolumesSource) startWatch() closer {
 	}
 	w, err := s.watch(s.dir, paths, s.markDirty, s.markAll, s.lower)
 	if err != nil {
-		log.Printf("volumes: no filesystem watch (%v). One idle-priority thread walks each volume about every %s.", err, s.interval)
+		s.logNoWatch(err)
 		return nil
 	}
 	s.mu.Lock()
 	s.watched = true
 	s.mu.Unlock()
-	log.Printf("volumes: filesystem watch on %d filesystem(s). A changed volume is walked at most every %s, a quiet one every %s.", len(paths), s.interval, volumeDriftInterval)
+	log.Printf("volumes: filesystem watch on %d filesystem(s). A changed volume is walked at most every %s, a quiet one every %s, with at most 1/%d of one CPU.", len(paths), s.interval, volumeDriftInterval, walkDuty)
 	return w
+}
+
+// watchCaps are the capabilities a fanotify watch needs, by number.
+var watchCaps = []struct {
+	bit  uint
+	name string
+}{{21, "SYS_ADMIN"}, {2, "DAC_READ_SEARCH"}}
+
+// logNoWatch says why there is no watch and, when it can, which capability
+// the container must get.
+func (s *VolumesSource) logNoWatch(err error) {
+	hint := ""
+	status, _ := os.ReadFile("/proc/self/status")
+	if missing := missingCaps(string(status)); len(missing) > 0 {
+		hint = fmt.Sprintf(" The container lacks %s: add cap_add: [%s].", strings.Join(missing, ", "), strings.Join(missing, ", "))
+	} else if errors.Is(err, unix.EPERM) {
+		hint = " The container has the capabilities, so a user namespace or a security profile denies fanotify."
+	}
+	log.Printf("ERROR: volumes: no filesystem watch (%v).%s Without it, one idle-priority thread walks each volume about every %s, with at most 1/%d of one CPU.", err, hint, s.interval, walkDuty)
+}
+
+// missingCaps gives the watchCaps that a /proc/<pid>/status text does not
+// have in CapEff. It gives nil when the text cannot tell.
+func missingCaps(status string) []string {
+	for _, line := range strings.Split(status, "\n") {
+		hex, ok := strings.CutPrefix(line, "CapEff:")
+		if !ok {
+			continue
+		}
+		eff, err := strconv.ParseUint(strings.TrimSpace(hex), 16, 64)
+		if err != nil {
+			return nil
+		}
+		var out []string
+		for _, c := range watchCaps {
+			if eff&(1<<c.bit) == 0 {
+				out = append(out, c.name)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // refresh reads the volumes directory. It adds new volumes and drops the
@@ -348,14 +399,32 @@ func (s *VolumesSource) size(name string, jobs chan<- string) bool {
 }
 
 // walker walks one volume at a time. The walk itself runs on fstree's
-// idle-priority threads, so this goroutine only waits.
+// idle-priority threads, so this goroutine only waits. After each walk it
+// rests in proportion to the CPU time of the walk. This keeps the walks under
+// the walkDuty cap for any volume size.
 func (s *VolumesSource) walker(jobs <-chan string, threads int, wg *sync.WaitGroup) {
 	defer wg.Done()
 	for name := range jobs {
-		start := time.Now()
+		start, cpu0 := time.Now(), s.cpu()
 		used, err := diskUsage(s.ctx, filepath.Join(s.dir, name, "_data"), threads)
 		s.finish(name, used, false, err, time.Since(start))
+		rest := time.NewTimer((walkDuty - 1) * (s.cpu() - cpu0))
+		select {
+		case <-rest.C:
+		case <-s.ctx.Done():
+			rest.Stop()
+		}
 	}
+}
+
+// processCPU is the user and system CPU time of the whole process. It also
+// counts the other sources, so the walk cost it gives is an upper bound.
+func processCPU() time.Duration {
+	var ru unix.Rusage
+	if err := unix.Getrusage(unix.RUSAGE_SELF, &ru); err != nil {
+		panic(fmt.Sprintf("getrusage: %v", err))
+	}
+	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
 }
 
 // finish records one sizing. A volume that went away during the walk is dropped.
