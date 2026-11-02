@@ -34,21 +34,21 @@ const volumeDriftInterval = 24 * time.Hour
 // walkDuty caps the walks at 1/walkDuty of one CPU.
 const walkDuty = 20
 
-// closer is anything with a Close method.
-type closer interface{ Close() error }
+// volumeWatcher tells which volume changed. Covers reports whether the
+// watch sees every change in a volume.
+type volumeWatcher interface {
+	Close() error
+	Covers(name string) bool
+}
 
-// watchFunc starts a filesystem watch. It is a field so a test can replace it.
-type watchFunc func(dir string, paths []string, mark func(string), all func(), lower func() error) (closer, error)
+// watchFunc starts a fanotify watch. It is a field so a test can replace it.
+type watchFunc func(dir string, paths []string, mark func(string), all func(), lower func() error) (volumeWatcher, error)
 
-// VolumesSource reports the disk use of each Docker volume under the data root.
-// The sizing methods, in order of preference:
-//
-//  1. A volume that is its own ZFS dataset: one statfs call.
-//  2. With a fanotify watch: a walk when the volume changed, at most once per
-//     interval, and once per volumeDriftInterval. One walker per CPU.
-//  3. Without a watch: one walker, which revisits each volume once per interval.
-//
-// In both walk modes, the walks use at most 1/walkDuty of one CPU.
+// inotifyFunc starts the inotify watch that replaces a denied fanotify watch.
+type inotifyFunc func(dir string, mark func(string), all func(), lower func() error) (volumeWatcher, error)
+
+// VolumesSource reports the disk use of each Docker volume under the data
+// root.
 type VolumesSource struct {
 	reg      *metrics.Registry
 	dir      string
@@ -58,6 +58,7 @@ type VolumesSource struct {
 	clock    func() time.Time
 	cpu      func() time.Duration
 	watch    watchFunc
+	inotify  inotifyFunc
 
 	used  map[string]*metrics.VariableMetric
 	count *metrics.VariableMetric
@@ -74,7 +75,7 @@ type VolumesSource struct {
 	pending    []volumeEvent
 	dead       error // set when the worker could not start; every tick reports it
 	vols       map[string]*volState
-	watched    bool
+	watcher    volumeWatcher // nil without a watch
 	volumesDev uint64
 }
 
@@ -114,8 +115,11 @@ func NewVolumesSource(reg *metrics.Registry, root string, interval time.Duration
 		lower:    priority.Background,
 		clock:    time.Now,
 		cpu:      processCPU,
-		watch: func(dir string, paths []string, mark func(string), all func(), lower func() error) (closer, error) {
+		watch: func(dir string, paths []string, mark func(string), all func(), lower func() error) (volumeWatcher, error) {
 			return watchVolumes(dir, paths, mark, all, lower)
+		},
+		inotify: func(dir string, mark func(string), all func(), lower func() error) (volumeWatcher, error) {
+			return watchInotify(dir, mark, all, lower)
 		},
 		used:   map[string]*metrics.VariableMetric{},
 		ctx:    ctx,
@@ -221,14 +225,29 @@ func (s *VolumesSource) run() {
 	}
 }
 
-// startWatch marks the filesystem of the volumes directory and of each volume
-// on another device that is not a ZFS dataset. It returns nil when the kernel
-// or the container does not allow a watch, and the log says why.
-func (s *VolumesSource) startWatch() closer {
+// startWatch starts a fanotify watch, else an inotify watch. It returns nil
+// when neither starts, and the log says why.
+func (s *VolumesSource) startWatch() volumeWatcher {
+	w, err := s.startFanotify()
+	if err != nil {
+		log.Printf("volumes: no fanotify watch (%v).%s An inotify watch, one per directory, takes its place.", err, capsHint(err))
+		if w, err = s.inotify(s.dir, s.markDirty, s.markAll, s.lower); err != nil {
+			log.Printf("ERROR: volumes: no filesystem watch (%v). One idle-priority thread walks each volume about every %s, with at most 1/%d of one CPU.", err, s.interval, walkDuty)
+			return nil
+		}
+	}
+	s.mu.Lock()
+	s.watcher = w
+	s.mu.Unlock()
+	return w
+}
+
+// startFanotify marks the filesystem of the volumes directory and of each
+// volume on another device that is not a ZFS dataset.
+func (s *VolumesSource) startFanotify() (volumeWatcher, error) {
 	var root unix.Stat_t
 	if err := unix.Stat(s.dir, &root); err != nil {
-		s.logNoWatch(err)
-		return nil
+		return nil, err
 	}
 	paths := []string{s.dir}
 	devs := set.Of(uint64(root.Dev))
@@ -247,14 +266,10 @@ func (s *VolumesSource) startWatch() closer {
 	}
 	w, err := s.watch(s.dir, paths, s.markDirty, s.markAll, s.lower)
 	if err != nil {
-		s.logNoWatch(err)
-		return nil
+		return nil, err
 	}
-	s.mu.Lock()
-	s.watched = true
-	s.mu.Unlock()
-	log.Printf("volumes: filesystem watch on %d filesystem(s). A changed volume is walked at most every %s, a quiet one every %s, with at most 1/%d of one CPU.", len(paths), s.interval, volumeDriftInterval, walkDuty)
-	return w
+	log.Printf("volumes: fanotify watch on %d filesystem(s). A changed volume is walked at most every %s, a quiet one every %s, with at most 1/%d of one CPU.", len(paths), s.interval, volumeDriftInterval, walkDuty)
+	return w, nil
 }
 
 // watchCaps are the capabilities a fanotify watch needs, by number.
@@ -263,17 +278,16 @@ var watchCaps = []struct {
 	name string
 }{{21, "SYS_ADMIN"}, {2, "DAC_READ_SEARCH"}}
 
-// logNoWatch says why there is no watch and, when it can, which capability
-// the container must get.
-func (s *VolumesSource) logNoWatch(err error) {
-	hint := ""
+// capsHint names the capability a denied fanotify watch needs, when it can.
+func capsHint(err error) string {
 	status, _ := os.ReadFile("/proc/self/status")
 	if missing := missingCaps(string(status)); len(missing) > 0 {
-		hint = fmt.Sprintf(" The container lacks %s: add cap_add: [%s].", strings.Join(missing, ", "), strings.Join(missing, ", "))
-	} else if errors.Is(err, unix.EPERM) {
-		hint = " The container has the capabilities, so a user namespace or a security profile denies fanotify."
+		return fmt.Sprintf(" For one mark per filesystem, add cap_add: [%s].", strings.Join(missing, ", "))
 	}
-	log.Printf("ERROR: volumes: no filesystem watch (%v).%s Without it, one idle-priority thread walks each volume about every %s, with at most 1/%d of one CPU.", err, hint, s.interval, walkDuty)
+	if errors.Is(err, unix.EPERM) {
+		return " The container has the capabilities, so a user namespace or a security profile denies fanotify."
+	}
+	return ""
 }
 
 // missingCaps gives the watchCaps that a /proc/<pid>/status text does not
@@ -335,12 +349,12 @@ func (s *VolumesSource) refresh() error {
 	return nil
 }
 
-// dueAt is when a volume should be sized next.
-func (s *VolumesSource) dueAt(v *volState) time.Time {
+// dueAt is when a volume should be sized next. The caller holds s.mu.
+func (s *VolumesSource) dueAt(name string, v *volState) time.Time {
 	switch {
 	case v.last.IsZero():
 		return time.Time{}
-	case v.dataset || !s.watched || v.dirty:
+	case v.dataset || s.watcher == nil || !s.watcher.Covers(name) || v.dirty:
 		return v.last.Add(s.interval)
 	default:
 		return v.last.Add(volumeDriftInterval)
@@ -359,7 +373,7 @@ func (s *VolumesSource) next(now time.Time) (string, time.Duration) {
 		if v.busy {
 			continue
 		}
-		due := s.dueAt(v)
+		due := s.dueAt(name, v)
 		if due.After(now) {
 			wait = min(wait, due.Sub(now))
 			continue
