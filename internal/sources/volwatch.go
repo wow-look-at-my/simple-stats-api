@@ -238,6 +238,9 @@ func volumeOf(dir, path string) string {
 	return name
 }
 
+// Covers is true for every volume: the marks cover whole filesystems.
+func (w *volumeWatch) Covers(string) bool { return true }
+
 // Close stops the reader and releases every descriptor.
 func (w *volumeWatch) Close() error {
 	w.closer.Do(func() {

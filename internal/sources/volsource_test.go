@@ -44,7 +44,9 @@ type fakeWatch struct {
 	closed bool
 }
 
-func (f *fakeWatch) start(_ string, _ []string, mark func(string), all func(), _ func() error) (closer, error) {
+func (f *fakeWatch) Covers(string) bool { return true }
+
+func (f *fakeWatch) start(_ string, _ []string, mark func(string), all func(), _ func() error) (volumeWatcher, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.mark, f.all = mark, all
@@ -66,6 +68,9 @@ func newTestVolumes(t *testing.T, reg *metrics.Registry, root string, interval t
 	require.NoError(t, err)
 	s.lower = func() error { return nil }
 	s.watch = watch
+	s.inotify = func(string, func(string), func(), func() error) (volumeWatcher, error) {
+		return nil, errors.New("no inotify in this test")
+	}
 	done := make(chan struct{})
 	s.spawn = func(f func()) { go func() { f(); close(done) }() }
 	t.Cleanup(func() {
@@ -75,7 +80,7 @@ func newTestVolumes(t *testing.T, reg *metrics.Registry, root string, interval t
 	return s
 }
 
-func noWatch(string, []string, func(string), func(), func() error) (closer, error) {
+func noWatch(string, []string, func(string), func(), func() error) (volumeWatcher, error) {
 	return nil, errors.New("no watch in this test")
 }
 
@@ -160,12 +165,34 @@ func TestVolumesSourceDueWithAWatch(t *testing.T) {
 	require.NoError(t, err)
 	now := time.Unix(10000, 0)
 	last := now.Add(-time.Hour)
-	s.watched = true
-	assert.Equal(t, last.Add(volumeDriftInterval), s.dueAt(&volState{last: last}), "a quiet watched volume waits for the drift walk")
-	assert.Equal(t, last.Add(time.Minute), s.dueAt(&volState{last: last, dirty: true}), "a changed volume is due one interval after its last walk")
-	assert.Equal(t, last.Add(time.Minute), s.dueAt(&volState{last: last, dataset: true}), "a dataset costs nothing, so it keeps the interval")
-	s.watched = false
-	assert.Equal(t, last.Add(time.Minute), s.dueAt(&volState{last: last}))
+	s.watcher = partialWatch{"seen": true}
+	assert.Equal(t, last.Add(volumeDriftInterval), s.dueAt("seen", &volState{last: last}), "a quiet watched volume waits for the drift walk")
+	assert.Equal(t, last.Add(time.Minute), s.dueAt("seen", &volState{last: last, dirty: true}), "a changed volume is due one interval after its last walk")
+	assert.Equal(t, last.Add(time.Minute), s.dueAt("seen", &volState{last: last, dataset: true}), "a dataset costs nothing, so it keeps the interval")
+	assert.Equal(t, last.Add(time.Minute), s.dueAt("unseen", &volState{last: last}), "a volume the watch does not cover stays on the interval")
+	s.watcher = nil
+	assert.Equal(t, last.Add(time.Minute), s.dueAt("seen", &volState{last: last}))
+}
+
+// partialWatch covers the volumes it names.
+type partialWatch map[string]bool
+
+func (p partialWatch) Close() error            { return nil }
+func (p partialWatch) Covers(name string) bool { return p[name] }
+
+// A denied fanotify watch falls back to the inotify watch.
+func TestVolumesSourceFallsBackToInotify(t *testing.T) {
+	root := makeVolumes(t, "fb")
+	reg := testRegistry()
+	s := newTestVolumes(t, reg, root, time.Hour, noWatch)
+	fw := &fakeWatch{}
+	s.inotify = func(_ string, mark func(string), all func(), _ func() error) (volumeWatcher, error) {
+		return fw.start("", nil, mark, all, nil)
+	}
+	eventually(t, s, func() bool { return len(volumePaths(reg)) == 1 }, "the first walk sizes the volume")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	assert.Same(t, fw, s.watcher)
 }
 
 func TestVolumesSourceWalksAChangedVolume(t *testing.T) {
@@ -230,6 +257,33 @@ func TestVolumesSourceReportsAFailedVolume(t *testing.T) {
 	assert.Equal(t, 2.0, count)
 	assert.NoError(t, s.Close())
 	assert.NoError(t, s.Close(), "a second Close is safe")
+}
+
+// A walk that used CPU time c holds the next walk back by (walkDuty-1)*c.
+func TestVolumesSourceRestsAfterAWalk(t *testing.T) {
+	root := makeVolumes(t, "rest-a", "rest-b")
+	reg := testRegistry()
+	s := newTestVolumes(t, reg, root, time.Hour, noWatch)
+	var mu sync.Mutex
+	var spent time.Duration
+	s.cpu = func() time.Duration {
+		mu.Lock()
+		defer mu.Unlock()
+		spent += time.Hour
+		return spent
+	}
+	eventually(t, s, func() bool { return len(volumePaths(reg)) == 1 }, "the first walk sizes one volume")
+	time.Sleep(200 * time.Millisecond)
+	s.Update(context.Background())
+	assert.Len(t, volumePaths(reg), 1, "a walk that cost an hour of CPU holds the next one back for 19 hours")
+}
+
+func TestMissingCaps(t *testing.T) {
+	// CapEff a later bit is CAP_SYS_ADMIN, a later bit is CAP_DAC_READ_SEARCH.
+	assert.Empty(t, missingCaps("Name:\tx\nCapEff:\t0000000000200004\n"))
+	assert.Equal(t, []string{"SYS_ADMIN", "DAC_READ_SEARCH"}, missingCaps("CapEff:\t00000000a80425fb\n"), "the Docker default set has neither")
+	assert.Equal(t, []string{"DAC_READ_SEARCH"}, missingCaps("CapEff:\t0000000000200000\n"))
+	assert.Nil(t, missingCaps("Name:\tx\n"), "no CapEff line tells nothing")
 }
 
 func TestVolumesSourceRejectsZeroInterval(t *testing.T) {

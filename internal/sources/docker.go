@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"time"
 )
 
@@ -130,37 +129,6 @@ func (s *dockerStats) blockTotals() (read, write uint64) {
 	return read, write
 }
 
-// dockerTop is `GET /containers/{id}/top`: a header row and a row per process.
-type dockerTop struct {
-	Titles    []string   `json:"Titles"`
-	Processes [][]string `json:"Processes"`
-}
-
-// pids returns the PID column as integers.
-func (t dockerTop) pids() ([]int, error) {
-	col := -1
-	for i, title := range t.Titles {
-		if title == "PID" {
-			col = i
-		}
-	}
-	if col < 0 {
-		return nil, fmt.Errorf("docker top: no PID column in %v", t.Titles)
-	}
-	out := make([]int, 0, len(t.Processes))
-	for _, row := range t.Processes {
-		if col >= len(row) {
-			return nil, fmt.Errorf("docker top: short row %v", row)
-		}
-		pid, err := strconv.Atoi(row[col])
-		if err != nil {
-			return nil, fmt.Errorf("docker top: pid %q: %w", row[col], err)
-		}
-		out = append(out, pid)
-	}
-	return out, nil
-}
-
 func (c *dockerClient) get(ctx context.Context, path string, query url.Values, into interface{}) error {
 	u := "http://docker" + path
 	if len(query) > 0 {
@@ -216,13 +184,4 @@ func (c *dockerClient) stats(ctx context.Context, id string) (dockerStats, error
 	var out dockerStats
 	err := c.get(ctx, "/containers/"+id+"/stats", url.Values{"stream": {"false"}, "one-shot": {"true"}}, &out)
 	return out, err
-}
-
-// top lists the container's processes by host PID.
-func (c *dockerClient) top(ctx context.Context, id string) ([]int, error) {
-	var out dockerTop
-	if err := c.get(ctx, "/containers/"+id+"/top", url.Values{"ps_args": {"-eo pid"}}, &out); err != nil {
-		return nil, err
-	}
-	return out.pids()
 }

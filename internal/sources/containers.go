@@ -4,12 +4,17 @@ package sources
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/wow-look-at-my/simple-stats-api/client"
@@ -63,15 +68,21 @@ type ContainersSource struct {
 	running *metrics.VariableMetric
 	byID    map[string]*containerMetrics
 
-	// Writable-layer sizes refresh in the background every diskInterval, so a slow layer walk never holds up a tick.
+	procPath string
+
+	// Writable-layer sizes refresh in the background every sizeGap, so a slow layer walk never holds up a tick.
 	sizeClient   *dockerClient
 	diskInterval time.Duration
 	spawn        func(func())
 	sizeMu       sync.Mutex
 	sizeBusy     bool
 	sizeStarted  time.Time
+	sizeGap      time.Duration
 	sizeDone     *sizeRefresh
 }
+
+// sizeDuty caps the daemon's layer walks at 1/sizeDuty of the time.
+const sizeDuty = 20
 
 // sizeRefresh is one finished size listing, not yet applied.
 type sizeRefresh struct {
@@ -82,12 +93,13 @@ type sizeRefresh struct {
 // DefaultDockerSocket is where the daemon listens on a stock install.
 const DefaultDockerSocket = "/var/run/docker.sock"
 
-// DefaultContainerDiskInterval is how often writable-layer sizes refresh.
-const DefaultContainerDiskInterval = time.Minute
+// DefaultContainerDiskInterval is the shortest time between writable-layer size refreshes.
+const DefaultContainerDiskInterval = 5 * time.Minute
 
 // NewContainersSource registers the docker/containers count. A missing socket is
-// an error, so the caller leaves the whole category out.
-func NewContainersSource(reg *metrics.Registry, socketPath string, cpuCount int, gpu GPUProcessReader, diskInterval time.Duration) (*ContainersSource, error) {
+// an error, so the caller leaves the whole category out. procPath is the host
+// /proc, which maps a GPU process to its container.
+func NewContainersSource(reg *metrics.Registry, socketPath, procPath string, cpuCount int, gpu GPUProcessReader, diskInterval time.Duration) (*ContainersSource, error) {
 	if _, err := os.Stat(socketPath); err != nil {
 		return nil, fmt.Errorf("docker socket %s: %w", socketPath, err)
 	}
@@ -104,6 +116,8 @@ func NewContainersSource(reg *metrics.Registry, socketPath string, cpuCount int,
 		byID:         map[string]*containerMetrics{},
 		sizeClient:   newDockerClient(socketPath, dockerSizeTimeout),
 		diskInterval: diskInterval,
+		sizeGap:      diskInterval,
+		procPath:     procPath,
 		spawn:        func(f func()) { go f() },
 	}
 	s.running = reg.NewVariable(client.DockerContainers, metrics.ValueTypeCount, nil).
@@ -163,28 +177,30 @@ func (s *ContainersSource) Update(ctx context.Context) error {
 	sizeErr := s.applySizes()
 	s.startSizeRefresh(ctx, now)
 
-	var gpuByPID map[int]GPUProcessUsage
+	errs := make([]error, 0, len(s.byID)+2)
+	if sizeErr != nil {
+		errs = append(errs, sizeErr)
+	}
+	var gpuByID map[string]GPUProcessUsage
 	if s.gpu != nil {
 		m, err := s.gpu.ProcessUsage()
 		if err != nil {
 			log.Printf("docker: gpu process usage: %v", err)
 		} else {
-			gpuByPID = m
+			if gpuByID, err = s.gpuByContainer(m); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
 
 	// Sample every container in parallel, so a tick does not scale with the container count.
 	var wg sync.WaitGroup
-	errs := make([]error, 0, len(s.byID)+1)
-	if sizeErr != nil {
-		errs = append(errs, sizeErr)
-	}
 	var errMu sync.Mutex
 	for _, cm := range s.byID {
 		wg.Add(1)
 		go func(cm *containerMetrics) {
 			defer wg.Done()
-			if err := s.sample(ctx, cm, now, gpuByPID); err != nil {
+			if err := s.sample(ctx, cm, now, gpuByID); err != nil {
 				errMu.Lock()
 				errs = append(errs, err)
 				errMu.Unlock()
@@ -232,11 +248,12 @@ func (s *ContainersSource) applySizes() error {
 	return nil
 }
 
-// startSizeRefresh starts a size listing when diskInterval has passed since the
-// last one started and none is running.
+// startSizeRefresh starts a size listing when sizeGap has passed since the
+// last one started and none is running. The gap is diskInterval, or sizeDuty
+// times the last listing when the daemon walks the layers slowly.
 func (s *ContainersSource) startSizeRefresh(ctx context.Context, now time.Time) {
 	s.sizeMu.Lock()
-	due := !s.sizeBusy && (s.sizeStarted.IsZero() || now.Sub(s.sizeStarted) >= s.diskInterval)
+	due := !s.sizeBusy && (s.sizeStarted.IsZero() || now.Sub(s.sizeStarted) >= s.sizeGap)
 	if due {
 		s.sizeBusy, s.sizeStarted = true, now
 	}
@@ -245,10 +262,13 @@ func (s *ContainersSource) startSizeRefresh(ctx context.Context, now time.Time) 
 		return
 	}
 	s.spawn(func() {
+		start := time.Now()
 		sizes, err := s.sizeClient.writableSizes(ctx)
+		took := time.Since(start)
 		s.sizeMu.Lock()
 		s.sizeDone = &sizeRefresh{sizes: sizes, err: err}
 		s.sizeBusy = false
+		s.sizeGap = max(s.diskInterval, sizeDuty*took)
 		s.sizeMu.Unlock()
 	})
 }
@@ -282,7 +302,7 @@ func (s *ContainersSource) register(id, name string) *containerMetrics {
 	return cm
 }
 
-func (s *ContainersSource) sample(ctx context.Context, cm *containerMetrics, now time.Time, gpuByPID map[int]GPUProcessUsage) error {
+func (s *ContainersSource) sample(ctx context.Context, cm *containerMetrics, now time.Time, gpuByID map[string]GPUProcessUsage) error {
 	st, err := s.client.stats(ctx, cm.id)
 	if err != nil {
 		return fmt.Errorf("%s: stats: %w", cm.name, err)
@@ -319,22 +339,8 @@ func (s *ContainersSource) sample(ctx context.Context, cm *containerMetrics, now
 		cm.writeRate.UpdateValue(v)
 	}
 
-	if len(gpuByPID) > 0 {
-		pids, err := s.client.top(ctx, cm.id)
-		if err != nil {
-			return fmt.Errorf("%s: top: %w", cm.name, err)
-		}
-		var sm float64
-		var vram uint64
-		var hit bool
-		for _, pid := range pids {
-			if u, ok := gpuByPID[pid]; ok {
-				sm += u.SMPercent
-				vram += u.VRAMBytes
-				hit = true
-			}
-		}
-		if hit {
+	if gpuByID != nil {
+		if u, hit := gpuByID[cm.id]; hit {
 			cp := client.Container(cm.name)
 			if cm.gpuUtil == nil {
 				cm.gpuUtil = s.reg.NewVariable(cp.GPUUtil, metrics.ValueTypePercent, &metrics.Range{0, 100}).
@@ -342,8 +348,8 @@ func (s *ContainersSource) sample(ctx context.Context, cm *containerMetrics, now
 				cm.gpuVRAM = s.reg.NewVariable(cp.GPUVRAM, metrics.ValueTypeBytes, nil).
 					WithDescription("GPU memory held by this container's processes")
 			}
-			cm.gpuUtil.UpdateValue(sm)
-			cm.gpuVRAM.UpdateValue(float64(vram))
+			cm.gpuUtil.UpdateValue(u.SMPercent)
+			cm.gpuVRAM.UpdateValue(float64(u.VRAMBytes))
 		} else if cm.gpuUtil != nil {
 			// Its GPU work ended: an empty reading is the true reading now.
 			cm.gpuUtil.UpdateValue(0)
@@ -351,6 +357,57 @@ func (s *ContainersSource) sample(ctx context.Context, cm *containerMetrics, now
 		}
 	}
 	return nil
+}
+
+// gpuByContainer sums the GPU use of each host PID into the container that
+// holds it. It reads the cgroup of each PID from the host /proc. A tick
+// costs one small read per GPU process and no process start in the daemon.
+// A PID that exited since nvidia-smi saw it uses no GPU now and is skipped.
+func (s *ContainersSource) gpuByContainer(byPID map[int]GPUProcessUsage) (map[string]GPUProcessUsage, error) {
+	out := make(map[string]GPUProcessUsage, len(byPID))
+	var failed []string
+	for pid, u := range byPID {
+		b, err := os.ReadFile(filepath.Join(s.procPath, strconv.Itoa(pid), "cgroup"))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+			continue
+		}
+		if err != nil {
+			failed = append(failed, err.Error())
+			continue
+		}
+		id, ok := s.containerOfCgroup(string(b))
+		if !ok {
+			continue
+		}
+		sum := out[id]
+		sum.SMPercent += u.SMPercent
+		sum.VRAMBytes += u.VRAMBytes
+		out[id] = sum
+	}
+	if len(failed) > 0 {
+		sort.Strings(failed)
+		return out, fmt.Errorf("gpu process cgroups: %s", strings.Join(failed, "; "))
+	}
+	return out, nil
+}
+
+// containerOfCgroup finds a known container ID in a /proc/<pid>/cgroup file.
+// Docker names the cgroup "docker/<id>" or "docker-<id>.scope".
+func (s *ContainersSource) containerOfCgroup(cgroup string) (string, bool) {
+	for _, line := range strings.Split(cgroup, "\n") {
+		_, path, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		_, path, _ = strings.Cut(path, ":")
+		for _, seg := range strings.Split(path, "/") {
+			seg = strings.TrimSuffix(strings.TrimPrefix(seg, "docker-"), ".scope")
+			if _, ok := s.byID[seg]; ok {
+				return seg, true
+			}
+		}
+	}
+	return "", false
 }
 
 // containerCPUPercent is the docker CLI's formula: the container's share of
