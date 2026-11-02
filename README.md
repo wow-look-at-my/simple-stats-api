@@ -239,7 +239,9 @@ CI publishes the image to buildhost as `oci.pazer.build/simple-stats-api`, after
 
 - Memory: 64 MiB limit (typical usage ~3.5 MiB)
 - Priority: the server runs at nice -10 so it answers on a loaded host. Compose grants `CAP_SYS_NICE` for this. Without it, the log shows an error and the server runs at normal priority.
-- Volume sizes come from threads in the idle CPU and I/O classes. A ZFS dataset volume is one `statfs` call. With `CAP_SYS_ADMIN` and `CAP_DAC_READ_SEARCH`, a fanotify watch per filesystem says which volume changed, and only that volume is walked again (plus once a day). Without them, one thread walks each volume in turn. A larger volume set makes the sizes older, not the load heavier.
+- Volume sizes come from threads in the idle CPU and I/O classes. A ZFS dataset volume is one `statfs` call. With `CAP_SYS_ADMIN` and `CAP_DAC_READ_SEARCH`, a fanotify watch per filesystem says which volume changed, and only that volume is walked again (plus once a day). Without them, an inotify watch (one per directory, no capability needed, at most half of the host's `fs.inotify.max_user_watches`) does the same job, and the log names the missing capability. A volume that does not fit the inotify budget, or a host with no watch at all, falls back to one thread. That thread walks each volume in turn. Walks use at most 1/20 of one CPU: after each walk the walker rests several times the CPU time the walk took. A larger volume set makes the sizes older, not the load heavier.
+- Container sizes. The daemon walks every writable layer for a size listing, so a listing that took `d` waits at least `20 × d` before the next one.
+- Per-container GPU use maps each `nvidia-smi` PID to its container through `HOST_PROC/<pid>/cgroup`. A tick starts no process in the daemon.
 
 ### GPU Support
 
@@ -254,7 +256,7 @@ CI publishes the image to buildhost as `oci.pazer.build/simple-stats-api`, after
 | `DISK_PATH` | `/host/mnt/user` (falls back to `/mnt/user`) | Filesystem to report usage for |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Docker daemon socket for per-container metrics |
 | `DOCKER_ROOT_PATH` | unset (compose sets `/host/var/lib/docker`) | Docker data root to report `docker/disk/*` for |
-| `CONTAINER_DISK_INTERVAL` | `60` | Seconds between container size refreshes (accepts fractions) |
+| `CONTAINER_DISK_INTERVAL` | `300` | Shortest seconds between container size refreshes; a slow listing makes it wait longer (accepts fractions) |
 | `VOLUME_DISK_INTERVAL` | `300` | Target seconds between two sizings of one volume; a long queue makes it wait longer (accepts fractions) |
 | `SAMPLE_INTERVAL` | `1` | Seconds between sample ticks (accepts fractions) |
 | `HISTORY_SIZE` | `300` | Samples retained per metric |

@@ -63,7 +63,7 @@ func main() {
 
 	// Without the daemon socket the containers category is absent, and the log says why.
 	socket := envOr("DOCKER_SOCKET", sources.DefaultDockerSocket)
-	if containers, err := sources.NewContainersSource(reg, socket, runtime.NumCPU(), gpuProcs, containerDiskInterval); err != nil {
+	if containers, err := sources.NewContainersSource(reg, socket, procPath, runtime.NumCPU(), gpuProcs, containerDiskInterval); err != nil {
 		log.Printf("Container metrics disabled: %v", err)
 	} else {
 		manager.Register(containers)
