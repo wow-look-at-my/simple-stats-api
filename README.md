@@ -220,6 +220,7 @@ dats/
   with-server.sh             # starts the binary on a port for one test
 Dockerfile                   # The published image: ubuntu plus the binary CI built
 docker-compose.yml           # GPU-capable runtime configuration
+deploy/                      # Seccomp profile and the filtered Docker socket proxy
 ```
 
 ## Docker (GPU deployment)
@@ -232,8 +233,16 @@ CI publishes the image to buildhost as `oci.pazer.build/simple-stats-api`, after
 |---|---|---|
 | `/proc` | `/host/proc` | System metrics (read-only) |
 | `/mnt/user` | `/host/mnt/user` | Disk stats (read-only) |
-| `/var/run/docker.sock` | `/var/run/docker.sock` | Per-container metrics (read-only) |
+| `docker-proxy-sock` volume | `/docker-proxy` | Per-container metrics, through the `docker-proxy` service's filtered socket (read-only) |
 | `/var/lib/docker` | `/host/var/lib/docker` | Docker data root disk stats (read-only) |
+
+### Privileges
+
+The `stats-api` service drops every default capability. It adds `SYS_NICE`, plus `SYS_ADMIN` and `DAC_READ_SEARCH` for fanotify. The kernel gives filesystem marks no narrower capability than `SYS_ADMIN`, so `deploy/stats-api-seccomp.json` takes the rest of it back. That profile is docker's default without `mount`, `setns`, `unshare`, `bpf`, `ptrace` and xattr writes, and it allows `fanotify_init`, `fanotify_mark` and `open_by_handle_at` only with the exact flags `volwatch.go` passes. `deploy/stats-api-seccomp.jq` generates it. A change to those flags has to change there too.
+
+`stats-api` does not mount the real Docker socket, because even a read-only mount of it allows every API call, and that is root on the host. The `docker-proxy` service holds the socket. It has no network and no capabilities, and `deploy/stats-docker-proxy.conf` answers only the three requests `docker.go` makes.
+
+`DAC_READ_SEARCH` still lets the container read any file on its mounted paths.
 
 ### Resource Limits
 
