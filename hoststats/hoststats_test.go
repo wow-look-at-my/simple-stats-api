@@ -165,7 +165,12 @@ func TestCloseLeaksNoGoroutines(t *testing.T) {
 		return ok
 	}, 5*time.Second, time.Millisecond, "the loop ticks on its own")
 	require.NoError(t, s.Close())
-	assert.Eventually(t, func() bool { return runtime.NumGoroutine() <= before }, 5*time.Second, 10*time.Millisecond)
+	// The count runs on the test goroutine: an Eventually check runs on a goroutine of its own and counts itself.
+	deadline := time.Now().Add(5 * time.Second)
+	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	assert.LessOrEqual(t, runtime.NumGoroutine(), before)
 }
 
 // The embedded snapshot equals what client.Fetch reads from the HTTP API for the same registry.
