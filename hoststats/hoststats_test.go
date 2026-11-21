@@ -1,5 +1,7 @@
 package hoststats
 
+import _ "embed"
+
 import (
 	"context"
 	"fmt"
@@ -28,7 +30,7 @@ func fakeProc(t *testing.T, dir string, step int) {
 	busy, idle := 100+50*step, 1000+50*step
 	stat := fmt.Sprintf("cpu  %d 0 0 %d 0 0 0 0 0 0\ncpu0 %d 0 0 %d 0 0 0 0 0 0\nctxt %d\nprocs_running 2\n", busy, idle, busy, idle, 1000+500*step)
 	write("stat", stat)
-	write("meminfo", "MemTotal:        8000000 kB\nMemFree:         2000000 kB\nMemAvailable:    4000000 kB\nSwapTotal:       1000000 kB\nSwapFree:         600000 kB\n")
+	write("meminfo", fakeProcYml)
 	write("loadavg", "1.50 1.25 1.00 1/234 5678\n")
 	write("uptime", "12345.67 98765.43\n")
 	write("1/net/dev", fmt.Sprintf("Inter-|   Receive |  Transmit\n face |bytes\n  eth0: %d 0 0 0 0 0 0 0 %d 0 0 0 0 0 0 0\n", 1000+4000*step, 500+2000*step))
@@ -182,3 +184,6 @@ func TestSnapshotEqualsHTTPFetch(t *testing.T) {
 		assert.Equal(t, fetched.Metrics, snap.Metrics, "history=%d", history)
 	}
 }
+
+//go:embed testdata/fake-proc.yml
+var fakeProcYml string
