@@ -44,6 +44,13 @@ func (m *VariableMetric) Value() float64 {
 	return m.value
 }
 
+// HasValue is true once UpdateValue has run.
+func (m *VariableMetric) HasValue() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.history.Len() > 0
+}
+
 // UpdateValue sets the current value and records it in history.
 func (m *VariableMetric) UpdateValue(v float64) {
 	m.mu.Lock()

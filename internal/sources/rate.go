@@ -2,15 +2,13 @@
 
 package sources
 
-import (
-	"log"
-	"time"
-)
+import "time"
 
 // rateTracker turns a monotonic byte counter into a throughput rate.
 type rateTracker struct {
 	name     string
 	fallback float64 // elapsed to assume when the clock did not advance
+	logf     func(format string, args ...any)
 
 	last time.Time
 	prev uint64
@@ -27,7 +25,7 @@ func (t *rateTracker) rate(cur uint64, now time.Time) (float64, bool) {
 		return 0, false
 	}
 	if cur < prev {
-		log.Printf("%s: counter went backwards (%d -> %d), skipping this sample", t.name, prev, cur)
+		t.logf("%s: counter went backwards (%d -> %d), skipping this sample", t.name, prev, cur)
 		return 0, false
 	}
 

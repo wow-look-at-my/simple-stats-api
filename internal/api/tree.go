@@ -78,11 +78,7 @@ func (n *treeNode) insert(parts []string, m metrics.Metric) {
 func (n *treeNode) renderData(historyCap int) interface{} {
 	switch n.kind {
 	case kindLeaf:
-		j := n.metric.ToJSON()
-		if historyCap >= 0 && len(j.History) > historyCap {
-			j.History = j.History[:historyCap]
-		}
-		return j
+		return metrics.Render(n.metric, historyCap)
 	case kindArray:
 		arr := make([]interface{}, len(n.items))
 		for i, it := range n.items {

@@ -40,6 +40,18 @@ type Metric interface {
 	ValueType() ValueType
 	RangePossible() *Range
 	ToJSON() MetricJSON
+	// HasValue is false until the metric holds a reading. A metric without one is unknown, not zero.
+	HasValue() bool
+}
+
+// Render is the wire form of m. A negative historyCap keeps every sample;
+// otherwise the history keeps at most historyCap newest entries.
+func Render(m Metric, historyCap int) MetricJSON {
+	j := m.ToJSON()
+	if historyCap >= 0 && len(j.History) > historyCap {
+		j.History = j.History[:historyCap]
+	}
+	return j
 }
 
 // percentOf maps value onto a percentage of the possible range, or nil without a range.

@@ -54,8 +54,8 @@ func NewDiskSource(reg *metrics.Registry, procPath, mountPath string) *DiskSourc
 		intervalSeconds:  interval,
 		samplesPerMinute: int(math.Round(60 / interval)),
 		clock:            time.Now,
-		readTracker:      rateTracker{name: "disk/io/read_rate", fallback: interval},
-		writeTracker:     rateTracker{name: "disk/io/write_rate", fallback: interval},
+		readTracker:      rateTracker{name: "disk/io/read_rate", fallback: interval, logf: reg.Logf},
+		writeTracker:     rateTracker{name: "disk/io/write_rate", fallback: interval, logf: reg.Logf},
 	}
 	if s.samplesPerMinute < 1 {
 		s.samplesPerMinute = 1

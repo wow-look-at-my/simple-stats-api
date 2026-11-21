@@ -278,10 +278,10 @@ func (s *ContainersSource) register(id, name string) *containerMetrics {
 	cm := &containerMetrics{
 		id:   id,
 		name: name,
-		rx:   rateTracker{name: cp.RxRate, fallback: s.interval},
-		tx:   rateTracker{name: cp.TxRate, fallback: s.interval},
-		rd:   rateTracker{name: cp.DiskReadRate, fallback: s.interval},
-		wr:   rateTracker{name: cp.DiskWriteRate, fallback: s.interval},
+		rx:   rateTracker{name: cp.RxRate, fallback: s.interval, logf: s.reg.Logf},
+		tx:   rateTracker{name: cp.TxRate, fallback: s.interval, logf: s.reg.Logf},
+		rd:   rateTracker{name: cp.DiskReadRate, fallback: s.interval, logf: s.reg.Logf},
+		wr:   rateTracker{name: cp.DiskWriteRate, fallback: s.interval, logf: s.reg.Logf},
 	}
 	cm.cpu = s.reg.NewVariable(cp.CPUPercent, metrics.ValueTypePercent, &metrics.Range{0, float64(s.cpuCount) * 100}).
 		WithDescription("Container CPU usage across all host cores")

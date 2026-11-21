@@ -33,8 +33,8 @@ func NewNetworkSource(reg *metrics.Registry, procPath string) *NetworkSource {
 	interval := reg.Config().Interval.Seconds()
 	return &NetworkSource{
 		procPath:  procPath,
-		rxTracker: rateTracker{name: "network/rx_rate", fallback: interval},
-		txTracker: rateTracker{name: "network/tx_rate", fallback: interval},
+		rxTracker: rateTracker{name: "network/rx_rate", fallback: interval, logf: reg.Logf},
+		txTracker: rateTracker{name: "network/tx_rate", fallback: interval, logf: reg.Logf},
 		clock:     time.Now,
 		rxRate: reg.NewVariable(client.NetworkRxRate, metrics.ValueTypeBytesPerSec, nil).
 			WithDescription("Network receive throughput"),

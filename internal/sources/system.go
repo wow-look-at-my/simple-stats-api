@@ -35,7 +35,7 @@ func NewSystemSource(reg *metrics.Registry, procPath string, coreCount int) *Sys
 		procPath:  procPath,
 		coreCount: coreCount,
 		now:       time.Now,
-		ctxtRate:  rateTracker{name: "system/context_switches", fallback: 1},
+		ctxtRate:  rateTracker{name: "system/context_switches", fallback: 1, logf: reg.Logf},
 		load1: reg.NewVariable(client.SystemLoad1m, metrics.ValueTypeCount, nil).
 			WithDescription("1-minute load average"),
 		load1Core: reg.NewVariable(client.SystemLoad1mCore, metrics.ValueTypeCount, nil).

@@ -4,7 +4,6 @@ package sources
 
 import (
 	"context"
-	"log"
 	"sync"
 	"time"
 
@@ -51,7 +50,7 @@ func (m *Manager) Tick(ctx context.Context) {
 		go func(src Source) {
 			defer wg.Done()
 			if err := src.Update(ctx); err != nil {
-				log.Printf("Source update failed: %v", err)
+				m.reg.Logf("Source update failed: %v", err)
 			}
 		}(s)
 	}
@@ -63,7 +62,11 @@ func (m *Manager) Tick(ctx context.Context) {
 // Run ticks immediately, then on every interval until ctx is cancelled.
 func (m *Manager) Run(ctx context.Context) {
 	m.Tick(ctx)
+	m.Loop(ctx)
+}
 
+// Loop ticks on every interval until ctx is cancelled. It does not tick at once.
+func (m *Manager) Loop(ctx context.Context) {
 	ticker := time.NewTicker(m.interval)
 	defer ticker.Stop()
 
@@ -86,7 +89,7 @@ func (m *Manager) Close() error {
 	for _, s := range m.sources {
 		if err := s.Close(); err != nil {
 			lastErr = err
-			log.Printf("Source close failed: %v", err)
+			m.reg.Logf("Source close failed: %v", err)
 		}
 	}
 	return lastErr

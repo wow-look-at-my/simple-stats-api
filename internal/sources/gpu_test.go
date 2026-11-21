@@ -161,7 +161,7 @@ func TestFollowSMIStopsWithContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		followSMI(ctx, st.start, []string{"x"}, func(string, time.Time) {}, nil)
+		followSMI(ctx, st.start, []string{"x"}, func(string, time.Time) {}, nil, t.Logf)
 		close(done)
 	}()
 	require.Eventually(t, func() bool { return st.count() == 1 }, time.Second, 5*time.Millisecond)
@@ -215,7 +215,7 @@ func TestParsePmonLine(t *testing.T) {
 }
 
 func TestGPUProcessUsageMergesVRAMAndPmon(t *testing.T) {
-	r := newGPUProcessReader(3 * time.Second)
+	r := newGPUProcessReader(3*time.Second, t.Logf)
 	now := time.Unix(1000, 0)
 	r.now = func() time.Time { return now }
 
