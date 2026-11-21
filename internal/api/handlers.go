@@ -9,17 +9,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/wow-look-at-my/simple-stats-api/client"
 	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
-// The response types are the client package's, so a reader decodes what this encodes.
-type (
-	StatsResponse = client.Response
-	SamplingInfo  = client.Sampling
-)
+// StatsResponse is the client package's type, so a reader decodes what this encodes.
+type StatsResponse = client.Response
 
 // Health returns a static health status.
 func (a *API) Health(w http.ResponseWriter, r *http.Request) {
@@ -31,7 +27,6 @@ func (a *API) Health(w http.ResponseWriter, r *http.Request) {
 // The optional `categories` parameter (cpu,ram,...) keeps only those top-level categories. A category the host does not report is absent.
 func (a *API) Stats(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "max-age=1")
-	cfg := a.reg.Config()
 
 	historyCap := -1
 	if raw := r.URL.Query().Get("history"); raw != "" {
@@ -43,7 +38,7 @@ func (a *API) Stats(w http.ResponseWriter, r *http.Request) {
 		historyCap = n
 	}
 
-	all := a.reg.AllMetrics()
+	all := a.reg.Reported()
 	if raw, ok := r.URL.Query()["categories"]; ok {
 		keep, err := parseCategories(raw)
 		if err != nil {
@@ -53,20 +48,10 @@ func (a *API) Stats(w http.ResponseWriter, r *http.Request) {
 		all = filterCategories(all, keep)
 	}
 
-	var lastSampleTime *string
-	if t := a.reg.LastSampleTime(); t != nil {
-		s := t.Format(time.RFC3339Nano)
-		lastSampleTime = &s
-	}
-
 	resp := StatsResponse{
-		Schema: schemaURL(r),
-		Sampling: SamplingInfo{
-			IntervalSeconds: cfg.Interval.Seconds(),
-			LastSampleTime:  lastSampleTime,
-			MaxHistorySize:  cfg.HistorySize,
-		},
-		Metrics: buildNestedMetrics(all, historyCap),
+		Schema:   schemaURL(r),
+		Sampling: a.reg.Sampling(),
+		Metrics:  buildNestedMetrics(all, historyCap),
 	}
 	writeJSON(w, resp)
 }

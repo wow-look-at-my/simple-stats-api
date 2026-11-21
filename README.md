@@ -168,6 +168,16 @@ for _, name := range snap.Names(client.ContainersPrefix) {
 
 `Fetch` turns the nested tree back into flat paths. The path constants and builders (`client.CPUPercent`, `client.Container(name)`, `client.VolumeUsed(name)`) are the names the server registers its metrics under. `Options.History` is zero by default. A poller gets current values only.
 
+## Go library: `hoststats`
+
+A program that wants the host metrics without a server imports `github.com/wow-look-at-my/simple-stats-api/hoststats`. It runs the CPU, RAM, network and system sources in-process. `Snapshot` returns the same `*client.Snapshot` that `Fetch` does, so a reader can switch between the two.
+
+```go
+s, err := hoststats.Start(hoststats.Options{Logf: myLog}) // nil Logf discards the lines
+defer s.Close()
+busy, ok := s.Snapshot(0).Value(client.CPUPercent)        // rates need a second sample
+```
+
 ## Go library: `cpusample`
 
 A scheduler that needs CPU readings imports `github.com/wow-look-at-my/simple-stats-api/cpusample` instead of reading `/proc` itself. [go-jobserver](https://github.com/wow-look-at-my/go-jobserver) does. `Sampler.Sample(roots)` returns one `Reading`: the host's busy CPUs, CPU count and runnable tasks, and the CPU of each process tree in `roots`.

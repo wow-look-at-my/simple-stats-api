@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"log"
 	"os"
 	"strconv"
 	"strings"
@@ -37,21 +36,21 @@ func NewRAMSource(reg *metrics.Registry, procPath string) *RAMSource {
 	// Totals are constants. An unreadable meminfo must leave them absent, never frozen at a made-up value.
 	info, err := readMemInfo(procPath)
 	if err != nil {
-		log.Printf("ram: cannot read meminfo (%v); ram/total and ram/swap_total will not be reported", err)
+		reg.Logf("ram: cannot read meminfo (%v); ram/total and ram/swap_total will not be reported", err)
 		return s
 	}
 	if total, ok := info["MemTotal"]; ok {
 		reg.NewConstant(client.RAMTotal, float64(total), metrics.ValueTypeBytes, nil).
 			WithDescription("Total physical memory")
 	} else {
-		log.Print("ram: meminfo has no MemTotal; ram/total will not be reported")
+		reg.Logf("ram: meminfo has no MemTotal; ram/total will not be reported")
 	}
 	// SwapTotal is present and empty with swap off. That is a real reading; only an absent key means unknown.
 	if swap, ok := info["SwapTotal"]; ok {
 		reg.NewConstant(client.RAMSwapTotal, float64(swap), metrics.ValueTypeBytes, nil).
 			WithDescription("Total swap space")
 	} else {
-		log.Print("ram: meminfo has no SwapTotal; ram/swap_total will not be reported")
+		reg.Logf("ram: meminfo has no SwapTotal; ram/swap_total will not be reported")
 	}
 
 	return s

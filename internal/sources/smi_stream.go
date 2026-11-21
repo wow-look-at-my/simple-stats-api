@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log"
 	"os/exec"
 	"strconv"
 	"sync/atomic"
@@ -44,14 +43,14 @@ func freshWindow(interval time.Duration) time.Duration {
 }
 
 // followSMI keeps one nvidia-smi child alive until ctx ends, and gives each stdout line to onLine.
-// up, when set, is true only while the child runs.
-func followSMI(ctx context.Context, start smiStarter, args []string, onLine func(line string, at time.Time), up *atomic.Bool) {
+// up, when set, is true only while the child runs. logf receives a line for each stop.
+func followSMI(ctx context.Context, start smiStarter, args []string, onLine func(line string, at time.Time), up *atomic.Bool, logf func(format string, args ...any)) {
 	for {
 		err := streamSMI(ctx, start, args, onLine, up)
 		if ctx.Err() != nil {
 			return
 		}
-		log.Printf("gpu: nvidia-smi %s stopped (%v); its metrics go stale until it restarts in %s", args[0], err, smiRestart)
+		logf("gpu: nvidia-smi %s stopped (%v); its metrics go stale until it restarts in %s", args[0], err, smiRestart)
 		select {
 		case <-ctx.Done():
 			return

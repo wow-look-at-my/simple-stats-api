@@ -33,6 +33,7 @@ func (m *ConstantMetric) Value() float64        { return m.value }
 func (m *ConstantMetric) ValueType() ValueType  { return m.valueType }
 func (m *ConstantMetric) Description() string   { return m.description }
 func (m *ConstantMetric) RangePossible() *Range { return m.rangePossible }
+func (m *ConstantMetric) HasValue() bool        { return true }
 
 func (m *ConstantMetric) ToJSON() MetricJSON {
 	avg := m.value

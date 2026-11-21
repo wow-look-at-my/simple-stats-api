@@ -7,7 +7,6 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
-	"log"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -119,6 +118,7 @@ type gpuSample struct {
 type GPUSource struct {
 	fresh   time.Duration
 	now     func() time.Time
+	logf    func(format string, args ...any)
 	devices map[int][]gpuMetric
 
 	mu     sync.Mutex
@@ -128,7 +128,7 @@ type GPUSource struct {
 // newGPUSource registers metrics under gpu/{index}/ for each field the first reading holds.
 // An absent metric says "not measurable".
 func newGPUSource(reg *metrics.Registry, fresh time.Duration, first []gpuReading) *GPUSource {
-	s := &GPUSource{fresh: fresh, now: time.Now, devices: map[int][]gpuMetric{}, latest: map[int]gpuSample{}}
+	s := &GPUSource{fresh: fresh, now: time.Now, logf: reg.Logf, devices: map[int][]gpuMetric{}, latest: map[int]gpuSample{}}
 	for _, g := range first {
 		var vramRange *metrics.Range
 		if g.totalVRAM != nil {
@@ -147,7 +147,7 @@ func newGPUSource(reg *metrics.Registry, fresh time.Duration, first []gpuReading
 		}
 		for _, sp := range specs {
 			if sp.get(g) == nil {
-				log.Printf("GPU %d: %s unavailable", g.index, sp.name)
+				reg.Logf("GPU %d: %s unavailable", g.index, sp.name)
 				continue
 			}
 			m := reg.NewVariable(client.GPUMetric(g.index, sp.name), sp.vt, sp.rng).WithDescription(sp.desc)
@@ -161,7 +161,7 @@ func newGPUSource(reg *metrics.Registry, fresh time.Duration, first []gpuReading
 func (s *GPUSource) onLine(line string, at time.Time) {
 	readings, err := parseGPUQuery([]byte(line))
 	if err != nil {
-		log.Printf("gpu: %v", err)
+		s.logf("gpu: %v", err)
 		return
 	}
 	s.mu.Lock()
@@ -209,16 +209,16 @@ func InitGPUSources(reg *metrics.Registry, manager *Manager) (cleanup func(), pr
 func initGPUSources(ctx context.Context, reg *metrics.Registry, manager *Manager, smi smiRunner, start smiStarter) (func(), GPUProcessReader, error) {
 	out, err := smi(ctx, gpuQueryArgs...)
 	if err != nil {
-		log.Printf("GPU metrics disabled: %v", err)
+		reg.Logf("GPU metrics disabled: %v", err)
 		return func() {}, nil, nil
 	}
 	readings, err := parseGPUQuery(out)
 	if err != nil {
-		log.Printf("GPU metrics disabled: %v", err)
+		reg.Logf("GPU metrics disabled: %v", err)
 		return func() {}, nil, nil
 	}
 	if len(readings) == 0 {
-		log.Printf("GPU metrics disabled: nvidia-smi reports no GPUs")
+		reg.Logf("GPU metrics disabled: nvidia-smi reports no GPUs")
 		return func() {}, nil, nil
 	}
 	interval := reg.Config().Interval
@@ -226,12 +226,12 @@ func initGPUSources(ctx context.Context, reg *metrics.Registry, manager *Manager
 	src := newGPUSource(reg, fresh, readings)
 	src.onLine(string(out), time.Now())
 	manager.Register(src)
-	log.Printf("Registered %d GPU(s)", len(readings))
+	reg.Logf("Registered %d GPU(s)", len(readings))
 
 	sctx, cancel := context.WithCancel(ctx)
-	go followSMI(sctx, start, loopArgs(gpuQueryArgs, interval), src.onLine, nil)
-	r := newGPUProcessReader(fresh)
-	go followSMI(sctx, start, loopArgs(computeAppsArgs, interval), r.onAppsLine, &r.appsUp)
-	go followSMI(sctx, start, pmonArgs, r.onPmonLine, &r.pmonUp)
+	go followSMI(sctx, start, loopArgs(gpuQueryArgs, interval), src.onLine, nil, reg.Logf)
+	r := newGPUProcessReader(fresh, reg.Logf)
+	go followSMI(sctx, start, loopArgs(computeAppsArgs, interval), r.onAppsLine, &r.appsUp, reg.Logf)
+	go followSMI(sctx, start, pmonArgs, r.onPmonLine, &r.pmonUp, reg.Logf)
 	return cancel, r, nil
 }
