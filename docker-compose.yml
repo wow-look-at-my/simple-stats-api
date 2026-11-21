@@ -5,20 +5,30 @@ services:
     image: oci.pazer.build/simple-stats-api:latest
     container_name: system-stats-api
     restart: unless-stopped
+    cap_drop:
+      - ALL
     cap_add:
       - SYS_NICE
       # fanotify filesystem marks and handle lookups; without them volumes are walked on a timer.
+      # The kernel gives filesystem marks no narrower cap than SYS_ADMIN, so the
+      # seccomp profile takes the rest of it back. See deploy/stats-api-seccomp.jq.
       - SYS_ADMIN
       - DAC_READ_SEARCH
+    security_opt:
+      - seccomp=deploy/stats-api-seccomp.json
+    depends_on:
+      docker-proxy:
+        condition: service_healthy
     ports:
       - "3847:3847"
     volumes:
       - /proc:/host/proc:ro
       - /mnt/user:/host/mnt/user:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - docker-proxy-sock:/docker-proxy:ro
       - /var/lib/docker:/host/var/lib/docker:ro
     environment:
       - HOST_PROC=/host/proc
+      - DOCKER_SOCKET=/docker-proxy/docker.sock
       - DOCKER_ROOT_PATH=/host/var/lib/docker
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=utility
@@ -31,3 +41,38 @@ services:
               capabilities: [gpu]
         limits:
           memory: 64M
+
+  # The only holder of the real docker.sock. stats-api gets a socket that
+  # answers the requests it makes and nothing else. No network, so that socket
+  # is the only way in.
+  docker-proxy:
+    image: nginx:alpine
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+    volumes:
+      - ./deploy/stats-docker-proxy.conf:/etc/nginx/nginx.conf:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - docker-proxy-sock:/sock
+    # nginx will not bind over the socket a killed instance left behind.
+    command: ["sh", "-c", "rm -f /sock/docker.sock; exec nginx"]
+    healthcheck:
+      test: ["CMD", "test", "-S", "/sock/docker.sock"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
+volumes:
+  docker-proxy-sock:

@@ -126,7 +126,9 @@ The suite is sandboxed with `network: false`. A test can only reach its own loop
 
 ## Docker Notes
 
-`docker-compose.yml` is the GPU-capable deployment of `oci.pazer.build/simple-stats-api`, which CI builds from `Dockerfile`: `ubuntu:24.04` plus the binary go-toolchain just tested. The NVIDIA runtime mounts `nvidia-smi` because of `NVIDIA_DRIVER_CAPABILITIES=utility`, and that `nvidia-smi` needs Ubuntu's glibc. Container mounts `/proc`, `/mnt/user` and the Docker socket as read-only at `/host/` prefix. The `HOST_PROC` environment variable points to `/host/proc`.
+`docker-compose.yml` is the GPU-capable deployment of `oci.pazer.build/simple-stats-api`, which CI builds from `Dockerfile`: `ubuntu:24.04` plus the binary go-toolchain just tested. The NVIDIA runtime mounts `nvidia-smi` because of `NVIDIA_DRIVER_CAPABILITIES=utility`, and that `nvidia-smi` needs Ubuntu's glibc. Container mounts `/proc` and `/mnt/user` as read-only at `/host/` prefix. The `HOST_PROC` environment variable points to `/host/proc`.
+
+The real Docker socket stays out of `stats-api`. The `docker-proxy` service holds it and serves a filtered socket at `DOCKER_SOCKET`. A new request in `docker.go` has to be added to `deploy/stats-docker-proxy.conf`, or it gets a 403. The seccomp profile pins the flags `volwatch.go` passes to `fanotify_init`, `fanotify_mark` and `open_by_handle_at`. A change to them has to change `deploy/stats-api-seccomp.jq` and the generated `deploy/stats-api-seccomp.json`. Otherwise the watch fails with EPERM and volumes fall back to timed walks.
 
 `docker-compose.yml` also holds the NVIDIA device reservation. Memory limit is 64 MiB. Typical usage is ~3.5 MiB.
 
