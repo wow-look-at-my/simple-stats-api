@@ -5,7 +5,6 @@ package sources
 import (
 	"errors"
 	"fmt"
-	"log"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,6 +57,7 @@ type vramSample struct {
 type gpuProcessReader struct {
 	fresh time.Duration
 	now   func() time.Time
+	logf  func(format string, args ...any)
 	// An idle GPU gives no compute-apps rows, so only these flags tell idle from a dead stream.
 	appsUp, pmonUp atomic.Bool
 
@@ -66,8 +66,8 @@ type gpuProcessReader struct {
 	vram map[procKey]vramSample
 }
 
-func newGPUProcessReader(fresh time.Duration) *gpuProcessReader {
-	return &gpuProcessReader{fresh: fresh, now: time.Now, sm: map[procKey]smSample{}, vram: map[procKey]vramSample{}}
+func newGPUProcessReader(fresh time.Duration, logf func(format string, args ...any)) *gpuProcessReader {
+	return &gpuProcessReader{fresh: fresh, now: time.Now, logf: logf, sm: map[procKey]smSample{}, vram: map[procKey]vramSample{}}
 }
 
 func (r *gpuProcessReader) onPmonLine(line string, at time.Time) {
@@ -84,12 +84,12 @@ func (r *gpuProcessReader) onPmonLine(line string, at time.Time) {
 func (r *gpuProcessReader) onAppsLine(line string, at time.Time) {
 	rows, err := csvRows([]byte(line))
 	if err != nil || len(rows) != 1 || len(rows[0]) != 3 {
-		log.Printf("gpu: unreadable compute-apps row %q", line)
+		r.logf("gpu: unreadable compute-apps row %q", line)
 		return
 	}
 	pid, err := strconv.Atoi(rows[0][1])
 	if err != nil {
-		log.Printf("gpu: bad pid in compute-apps row %q", line)
+		r.logf("gpu: bad pid in compute-apps row %q", line)
 		return
 	}
 	r.mu.Lock()

@@ -4,9 +4,12 @@ package metrics
 
 import (
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/wow-look-at-my/simple-stats-api/client"
 )
 
 // Config holds sampling parameters shared by the registry, the tick loop, and
@@ -14,6 +17,8 @@ import (
 type Config struct {
 	Interval    time.Duration // time between sample ticks
 	HistorySize int           // samples retained per variable metric
+	// Logf receives each problem line the sources report. Nil means the standard log package.
+	Logf func(format string, args ...any)
 }
 
 // DefaultConfig returns the standard interval and history size.
@@ -45,6 +50,29 @@ func NewRegistry(cfg Config) *Registry {
 
 // Config returns the registry's sampling configuration.
 func (r *Registry) Config() Config { return r.cfg }
+
+// Logf writes one problem line through Config.Logf.
+func (r *Registry) Logf(format string, args ...any) {
+	if r.cfg.Logf != nil {
+		r.cfg.Logf(format, args...)
+		return
+	}
+	log.Printf(format, args...)
+}
+
+// Sampling is the sampling block of stats.json for this registry.
+func (r *Registry) Sampling() client.Sampling {
+	var last *string
+	if t := r.LastSampleTime(); t != nil {
+		s := t.Format(time.RFC3339Nano)
+		last = &s
+	}
+	return client.Sampling{
+		IntervalSeconds: r.cfg.Interval.Seconds(),
+		LastSampleTime:  last,
+		MaxHistorySize:  r.cfg.HistorySize,
+	}
+}
 
 // NewVariable creates a variable metric sized to this registry's history
 // configuration and registers it. The returned pointer supports WithDescription.
@@ -135,6 +163,18 @@ func (r *Registry) AllMetrics() []Metric {
 		result = append(result, m)
 	}
 	return result
+}
+
+// Reported returns every metric that holds a reading. stats.json carries these and no others.
+func (r *Registry) Reported() []Metric {
+	all := r.AllMetrics()
+	out := all[:0]
+	for _, m := range all {
+		if m.HasValue() {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // SetLastSampleTime records when the most recent tick completed.
