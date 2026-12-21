@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -34,6 +35,35 @@ func fakeProc(t *testing.T, dir string, step int) {
 	write("loadavg", "1.50 1.25 1.00 1/234 5678\n")
 	write("uptime", "12345.67 98765.43\n")
 	write("1/net/dev", fmt.Sprintf("Inter-|   Receive |  Transmit\n face |bytes\n  eth0: %d 0 0 0 0 0 0 0 %d 0 0 0 0 0 0 0\n", 1000+4000*step, 500+2000*step))
+}
+
+// A program that embeds the sampler can give each program it starts a score or a control group of its own. The
+// sampler starts each nvidia-smi through Options.Start: the one that finds the GPUs, and each that streams.
+func TestTheSamplerStartsEachProgramThroughStart(t *testing.T) {
+	dir := t.TempDir()
+	smi, err := os.ReadFile("testdata/nvidia-smi.sh")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "nvidia-smi"), smi, 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var mu sync.Mutex
+	var started [][]string
+	s := testSampler(t, Options{GPU: true, Start: func(cmd *exec.Cmd) error {
+		mu.Lock()
+		started = append(started, cmd.Args[1:])
+		mu.Unlock()
+		return cmd.Start()
+	}})
+	_, ok := s.Snapshot(0).Value(client.GPUMetric(0, "utilization"))
+	assert.True(t, ok, "the reading of the GPU came from the nvidia-smi that Start started")
+	assert.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(started) == 4
+	}, 5*time.Second, 10*time.Millisecond, "one nvidia-smi finds the GPUs, and three stream: %v", started)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, "--query-gpu=index,memory.total,utilization.gpu,memory.used,temperature.gpu,fan.speed", started[0][0])
 }
 
 // testSampler starts a sampler over a fake proc tree with no background loop, and ticks it a second time.

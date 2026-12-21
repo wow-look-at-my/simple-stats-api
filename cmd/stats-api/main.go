@@ -58,7 +58,7 @@ func main() {
 	manager.Register(sources.NewSystemSource(reg, procPath, runtime.NumCPU()))
 	manager.Register(sources.NewSelfSource(reg))
 
-	gpuCleanup, gpuProcs, _ := sources.InitGPUSources(reg, manager)
+	gpuCleanup, gpuProcs, _ := sources.InitGPUSources(reg, manager, nil)
 	defer gpuCleanup()
 
 	// Without the daemon socket the containers category is absent, and the log says why.

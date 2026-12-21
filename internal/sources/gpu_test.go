@@ -183,7 +183,7 @@ func TestLoopArgsAndFreshWindow(t *testing.T) {
 func TestInitGPUSourcesWithoutNvidiaSMI(t *testing.T) {
 	reg := newTestRegistry()
 	fail := func(context.Context, ...string) ([]byte, error) { return nil, errors.New("executable file not found") }
-	cleanup, procs, err := initGPUSources(context.Background(), reg, NewManager(reg), fail, startSMI)
+	cleanup, procs, err := initGPUSources(context.Background(), reg, NewManager(reg), fail, startSMI(nil))
 	require.NoError(t, err, "a host without a GPU is not an error")
 	assert.Nil(t, procs)
 	cleanup()

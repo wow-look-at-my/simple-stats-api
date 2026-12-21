@@ -13,8 +13,6 @@ The server listens on port 3847 by default. The dats suite starts the built bina
 
 ## Architecture
 
-Go-based system metrics API that collects hardware stats from Linux `/proc`, `/sys`, and `nvidia-smi`, exposing them as JSON with rich metadata (history, averages, standard deviation, ranges).
-
 No cgo. GPU stats come from `nvidia-smi`, because go-toolchain type-checks for a target without cgo. The runtime dependencies are `go-containers` and `go-fs-tree-fast`, which walks volumes on idle-priority threads (`stretchr/testify` is test-only).
 
 ### Project Structure
@@ -60,7 +58,7 @@ dats/                     # HTTP contract tests (org dats runner; go-toolchain's
 
 ### Key Design Patterns
 
-- **One contract, ends**: `client/` owns the wire types (`Metric`, `Response`, `ValueType`) and every metric path. `internal/metrics` and `internal/api` alias those types, and sources register under `client` path constants. A reader never declares its own copy.
+- **One contract, ends**: `client/` owns the wire types and every metric path. `internal/metrics` and `internal/api` alias those types, and sources register under `client` path constants. A reader never declares its own copy.
 - **No global state**: `main` constructs one `*metrics.Registry` (via `metrics.NewRegistry(cfg)`) and injects it into every source and into the API. This keeps instances and tests isolated -- there is no package-level registry.
 - **Thread safety**: an RWMutex guards the registry. Each `VariableMetric` has its own RWMutex. Stats are computed on read with no read-path mutation, so concurrent `/stats.json` requests are race-free.
 - **Ring buffer**: `history.go` is a real O(1) ring buffer sized by `Config.HistorySize` (default 300 = 5 min at 1s). `avg`/`stddev`/`rangeObserved` are computed on demand over the retained window. `History()` returns the window newest-first **excluding** the current value.
@@ -72,7 +70,7 @@ dats/                     # HTTP contract tests (org dats runner; go-toolchain's
 - **`?history=N`** caps every history array in the response. Pollers use `history=0`.
 - **`?categories=cpu,ram`** keeps only the named top-level categories, so a reader of host gauges skips the per-container tree. An empty filter is a 400.
 - **No process per tick**: `nvidia-smi` runs one time at startup to find the GPUs. After that, three long-running children stream every reading, and a tick reads their newest rows. Never add a per-tick `exec`.
-- **Optional GPU / OS portability**: GPU metrics register only when `nvidia-smi` answers at startup. `disk.go` is `//go:build linux`, with a stub for other targets.
+- **Optional GPU or OS portability**: GPU metrics register only when `nvidia-smi` answers at startup. `disk.go` is `//go:build linux`, with a stub for other targets.
 
 ### Adding New Metric Sources
 
@@ -102,7 +100,7 @@ Register in `cmd/stats-api/main.go`: `manager.Register(sources.NewMySource(reg))
 
 ### Metric Types
 
-- `ValueTypePercent`, `ValueTypeBytes`, `ValueTypeBytesPerSec`, `ValueTypeSeconds`, `ValueTypeCelsius`, `ValueTypeCount`, `ValueTypePerSec` (see `AllValueTypes`. Each maps to a short `unit` via `ValueType.Unit()`)
+- Each maps to a short `unit` via `ValueType.Unit()`)
 - `RangePossible` defines min/max bounds. If set, `percent` is auto-calculated
 - History size and tick interval come from `metrics.Config` (env: `HISTORY_SIZE`, `SAMPLE_INTERVAL`)
 
@@ -111,7 +109,6 @@ Register in `cmd/stats-api/main.go`: `manager.Register(sources.NewMySource(reg))
 - `/api/v1/stats.json` - All metrics with metadata (Cache-Control: max-age=1)
 - `/api/v1/stats.schema.json` - Dynamically generated JSON Schema
 - `/api/v1/health.json` - Health check
-- `/`, `/api`, `/api/v1` - Redirect chain to stats endpoint
 - CORS enabled for all origins
 
 ## Testing
@@ -128,7 +125,7 @@ The suite is sandboxed with `network: false`. A test can only reach its own loop
 
 `docker-compose.yml` is the GPU-capable deployment of `oci.pazer.build/simple-stats-api`, which CI builds from `Dockerfile`: `ubuntu:24.04` plus the binary go-toolchain just tested. The NVIDIA runtime mounts `nvidia-smi` because of `NVIDIA_DRIVER_CAPABILITIES=utility`, and that `nvidia-smi` needs Ubuntu's glibc. Container mounts `/proc` and `/mnt/user` as read-only at `/host/` prefix. The `HOST_PROC` environment variable points to `/host/proc`.
 
-The real Docker socket stays out of `stats-api`. The `docker-proxy` service holds it and serves a filtered socket at `DOCKER_SOCKET`. A new request in `docker.go` has to be added to `deploy/stats-docker-proxy.conf`, or it gets a 403. The seccomp profile pins the flags `volwatch.go` passes to `fanotify_init`, `fanotify_mark` and `open_by_handle_at`. A change to them has to change `deploy/stats-api-seccomp.jq` and the generated `deploy/stats-api-seccomp.json`. Otherwise the watch fails with EPERM and volumes fall back to timed walks.
+The real Docker socket stays out of `stats-api`. The `docker-proxy` service holds it and serves a filtered socket at `DOCKER_SOCKET`. A new request in `docker.go` has to be added to `deploy/stats-docker-proxy.conf`, or it gets a 403. The seccomp profile pins the flags `volwatch.go` passes. A change to them has to change `deploy/stats-api-seccomp.jq` and the generated `deploy/stats-api-seccomp.json`. Otherwise the watch fails with EPERM and volumes fall back to timed walks.
 
 `docker-compose.yml` also holds the NVIDIA device reservation. Memory limit is 64 MiB. Typical usage is ~3.5 MiB.
 
