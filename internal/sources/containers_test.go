@@ -246,8 +246,8 @@ func TestContainersSourceRecreatedWithSameName(t *testing.T) {
 	assert.Equal(t, 1.0, v)
 }
 
-// Compose renames the old container while it creates the replacement, so the
-// name can move from one listed ID to another.
+// Compose renames the container while it creates the replacement, so the name
+// can move from one listed ID to another.
 func TestContainersSourceNameMovesToNewContainer(t *testing.T) {
 	d := &fakeDaemon{
 		containers: []dockerContainer{{ID: "old", Names: []string{"/web"}, State: "running"}},

@@ -19,16 +19,18 @@ const smiRestart = 5 * time.Second
 // smiStarter starts a long-running nvidia-smi and returns its stdout and a wait function.
 type smiStarter func(ctx context.Context, args ...string) (io.Reader, func() error, error)
 
-func startSMI(ctx context.Context, args ...string) (io.Reader, func() error, error) {
-	cmd := exec.CommandContext(ctx, "nvidia-smi", args...)
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, nil, err
+func startSMI(start Starter) smiStarter {
+	return func(ctx context.Context, args ...string) (io.Reader, func() error, error) {
+		cmd := exec.CommandContext(ctx, "nvidia-smi", args...)
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := start.start(cmd); err != nil {
+			return nil, nil, err
+		}
+		return out, cmd.Wait, nil
 	}
-	if err := cmd.Start(); err != nil {
-		return nil, nil, err
-	}
-	return out, cmd.Wait, nil
 }
 
 // loopArgs makes a query repeat inside one nvidia-smi process at the sample interval.

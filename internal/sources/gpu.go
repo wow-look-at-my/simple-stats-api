@@ -3,6 +3,7 @@
 package sources
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -25,15 +26,33 @@ const smiTimeout = 5 * time.Second
 // smiRunner runs nvidia-smi once and returns its stdout. Only startup detection uses it.
 type smiRunner func(ctx context.Context, args ...string) ([]byte, error)
 
-func execSMI(ctx context.Context, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, smiTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "nvidia-smi", args...).Output()
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return out, fmt.Errorf("nvidia-smi %s: %w: %s", args[0], err, strings.TrimSpace(string(exitErr.Stderr)))
+// Starter starts a program that a source runs.
+type Starter func(cmd *exec.Cmd) error
+
+func (s Starter) start(cmd *exec.Cmd) error {
+	if s == nil {
+		return cmd.Start()
 	}
-	return out, err
+	return s(cmd)
+}
+
+func execSMI(start Starter) smiRunner {
+	return func(ctx context.Context, args ...string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(ctx, smiTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "nvidia-smi", args...)
+		var out, said bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &said
+		err := start.start(cmd)
+		if err == nil {
+			err = cmd.Wait()
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return out.Bytes(), fmt.Errorf("nvidia-smi %s: %w: %s", args[0], err, strings.TrimSpace(said.String()))
+		}
+		return out.Bytes(), err
+	}
 }
 
 // The field order here is the column order parseGPUQuery reads.
@@ -201,8 +220,9 @@ func (s *GPUSource) Close() error { return nil }
 
 // InitGPUSources registers the GPU source and returns a per-process usage reader and its cleanup.
 // Without nvidia-smi or a GPU the reader is nil. A missing GPU is not an error.
-func InitGPUSources(reg *metrics.Registry, manager *Manager) (cleanup func(), procs GPUProcessReader, err error) {
-	return initGPUSources(context.Background(), reg, manager, execSMI, startSMI)
+// start starts each nvidia-smi.
+func InitGPUSources(reg *metrics.Registry, manager *Manager, start Starter) (cleanup func(), procs GPUProcessReader, err error) {
+	return initGPUSources(context.Background(), reg, manager, execSMI(start), startSMI(start))
 }
 
 // initGPUSources runs nvidia-smi once to find the GPUs. After that, long-running children feed every reading.

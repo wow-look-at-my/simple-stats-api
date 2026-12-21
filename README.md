@@ -71,8 +71,8 @@ Each metric object contains:
 | Field | Description |
 |---|---|
 | `value` | Current value |
-| `valueType` | One of `percent`, `bytes`, `bytes_per_sec`, `seconds`, `celsius`, `count` |
-| `unit` | Short unit string derived from `valueType` (e.g. `%`, `B`, `B/s`, `s`) |
+| `valueType` | One |
+| `unit` | Short unit string derived from `valueType` |
 | `description` | Human-readable description (omitted when empty) |
 | `rangePossible` | `[min, max]` bounds (`null` if unbounded) |
 | `rangeObserved` | `[min, max]` over the retained history window |
@@ -166,7 +166,7 @@ for _, name := range snap.Names(client.ContainersPrefix) {
 }
 ```
 
-`Fetch` turns the nested tree back into flat paths. The path constants and builders (`client.CPUPercent`, `client.Container(name)`, `client.VolumeUsed(name)`) are the names the server registers its metrics under. `Options.History` is zero by default. A poller gets current values only.
+`Fetch` turns the nested tree back into flat paths. The path constants and builders are the names the server registers its metrics under. `Options.History` is zero by default. A poller gets current values only.
 
 ## Go library: `hoststats`
 
@@ -248,7 +248,7 @@ CI publishes the image to buildhost as `oci.pazer.build/simple-stats-api`, after
 
 ### Privileges
 
-The `stats-api` service drops every default capability. It adds `SYS_NICE`, plus `SYS_ADMIN` and `DAC_READ_SEARCH` for fanotify. The kernel gives filesystem marks no narrower capability than `SYS_ADMIN`, so `deploy/stats-api-seccomp.json` takes the rest of it back. That profile is docker's default without `mount`, `setns`, `unshare`, `bpf`, `ptrace` and xattr writes. It allows `fanotify_init`, `fanotify_mark` and `open_by_handle_at` only with the exact flags `volwatch.go` passes. `deploy/stats-api-seccomp.jq` generates it. A change to those flags has to change there too.
+The `stats-api` service drops every default capability. The kernel gives filesystem marks no narrower capability than `SYS_ADMIN`, so `deploy/stats-api-seccomp.json` takes the rest of it back. `deploy/stats-api-seccomp.jq` generates it. A change to those flags has to change there too.
 
 `stats-api` does not mount the real Docker socket. Even a read-only mount of it allows every API call. That is root on the host. The `docker-proxy` service holds the socket. It has no network and no capabilities. `deploy/stats-docker-proxy.conf` answers only the requests `docker.go` makes.
 
@@ -280,7 +280,7 @@ The `stats-api` service drops every default capability. It adds `SYS_NICE`, plus
 | `SAMPLE_INTERVAL` | `1` | Seconds between sample ticks (accepts fractions) |
 | `HISTORY_SIZE` | `300` | Samples retained per metric |
 
-`SAMPLE_INTERVAL`, `HISTORY_SIZE`, `CONTAINER_DISK_INTERVAL` and `VOLUME_DISK_INTERVAL` must be positive numbers. A set-but-unusable value stops startup rather than silently reverting to the default.
+A set-but-unusable value stops startup rather than silently reverting to the default.
 
 ## CI/CD
 

@@ -5,6 +5,7 @@ package hoststats
 
 import (
 	"context"
+	"os/exec"
 	"runtime"
 	"sync"
 	"time"
@@ -28,6 +29,8 @@ type Options struct {
 	GPU bool
 	// Logf receives one line for each source update that fails. Nil discards them.
 	Logf func(format string, args ...any)
+	// Start starts each program the sampler runs, nvidia-smi among them.
+	Start func(cmd *exec.Cmd) error
 }
 
 // Sampler samples the host on its own goroutine until Close.
@@ -81,7 +84,7 @@ func start(opts Options) *Sampler {
 	s := &Sampler{reg: reg, manager: manager, gpuCleanup: func() {}, cancel: func() {}}
 	if opts.GPU {
 		// A host without nvidia-smi gives a no-op cleanup and a logged line, not an error.
-		s.gpuCleanup, _, _ = sources.InitGPUSources(reg, manager)
+		s.gpuCleanup, _, _ = sources.InitGPUSources(reg, manager, opts.Start)
 	}
 	s.tick()
 	return s
