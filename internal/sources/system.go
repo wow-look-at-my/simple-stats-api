@@ -27,6 +27,9 @@ type SystemSource struct {
 	running   *metrics.VariableMetric
 	uptime    *metrics.VariableMetric
 	now       func() time.Time
+	logf      func(format string, args ...any)
+	// told is set once the log names what /proc/stat leaves out.
+	told bool
 }
 
 // NewSystemSource registers load-average, context switch and uptime metrics.
@@ -35,6 +38,7 @@ func NewSystemSource(reg *metrics.Registry, procPath string, coreCount int) *Sys
 		procPath:  procPath,
 		coreCount: coreCount,
 		now:       time.Now,
+		logf:      reg.Logf,
 		ctxtRate:  rateTracker{name: "system/context_switches", fallback: 1, logf: reg.Logf},
 		load1: reg.NewVariable(client.SystemLoad1m, metrics.ValueTypeCount, nil).
 			WithDescription("1-minute load average"),
@@ -67,14 +71,19 @@ func (s *SystemSource) Update(ctx context.Context) error {
 	s.load5.UpdateValue(parseFloat(fields[1]))
 	s.load15.UpdateValue(parseFloat(fields[2]))
 
-	ctxt, running, err := readStatCounters(s.procPath + "/stat")
+	stat, err := readStatCounters(s.procPath + "/stat")
 	if err != nil {
 		return err
 	}
-	s.running.UpdateValue(float64(running))
-	if rate, ok := s.ctxtRate.rate(ctxt, s.now()); ok {
-		s.ctxt.UpdateValue(rate)
+	if stat.running != nil {
+		s.running.UpdateValue(float64(*stat.running))
 	}
+	if stat.ctxt != nil {
+		if rate, ok := s.ctxtRate.rate(*stat.ctxt, s.now()); ok {
+			s.ctxt.UpdateValue(rate)
+		}
+	}
+	s.tellMissing(stat)
 
 	data, err = os.ReadFile(s.procPath + "/uptime")
 	if err != nil {
@@ -90,13 +99,36 @@ func (s *SystemSource) Update(ctx context.Context) error {
 
 func (s *SystemSource) Close() error { return nil }
 
-// readStatCounters returns values of a /proc/stat file: ctxt, the context switches since boot, and procs_running.
-func readStatCounters(path string) (ctxt uint64, running int, err error) {
+// tellMissing says one time which metrics this host has no counter for.
+func (s *SystemSource) tellMissing(stat statCounters) {
+	if s.told {
+		return
+	}
+	s.told = true
+	if stat.ctxt == nil {
+		s.logf("system: %s/stat has no ctxt line; %s will not be reported", s.procPath, client.SystemCtxt)
+	}
+	if stat.running == nil {
+		s.logf("system: %s/stat has no procs_running line; %s will not be reported", s.procPath, client.SystemRunning)
+	}
+}
+
+// statCounters is what a /proc/stat file counts for the whole system. A nil counter is one the host does not
+// report. The /proc of a cosmo program on macOS has neither line.
+type statCounters struct {
+	// ctxt is the context switches since boot.
+	ctxt *uint64
+	// running is procs_running.
+	running *int
+}
+
+// readStatCounters reads the counters of a /proc/stat file. A line that is there and does not parse is an error.
+func readStatCounters(path string) (statCounters, error) {
+	var stat statCounters
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return 0, 0, err
+		return stat, err
 	}
-	seenCtxt, seenRunning := false, false
 	for _, line := range strings.Split(string(data), "\n") {
 		f := strings.Fields(line)
 		if len(f) != 2 {
@@ -104,24 +136,20 @@ func readStatCounters(path string) (ctxt uint64, running int, err error) {
 		}
 		switch f[0] {
 		case "ctxt":
-			if ctxt, err = strconv.ParseUint(f[1], 10, 64); err != nil {
-				return 0, 0, fmt.Errorf("%s: ctxt %q: %w", path, f[1], err)
+			ctxt, err := strconv.ParseUint(f[1], 10, 64)
+			if err != nil {
+				return stat, fmt.Errorf("%s: ctxt %q: %w", path, f[1], err)
 			}
-			seenCtxt = true
+			stat.ctxt = &ctxt
 		case "procs_running":
-			if running, err = strconv.Atoi(f[1]); err != nil || running < 0 {
-				return 0, 0, fmt.Errorf("%s: procs_running %q is not a count", path, f[1])
+			running, err := strconv.Atoi(f[1])
+			if err != nil || running < 0 {
+				return stat, fmt.Errorf("%s: procs_running %q is not a count", path, f[1])
 			}
-			seenRunning = true
+			stat.running = &running
 		}
 	}
-	if !seenCtxt {
-		return 0, 0, fmt.Errorf("%s: no ctxt line", path)
-	}
-	if !seenRunning {
-		return 0, 0, fmt.Errorf("%s: no procs_running line", path)
-	}
-	return ctxt, running, nil
+	return stat, nil
 }
 
 func parseFloat(s string) float64 {

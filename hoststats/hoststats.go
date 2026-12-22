@@ -27,7 +27,7 @@ type Options struct {
 	ProcPath string
 	// GPU also starts the nvidia-smi readers when nvidia-smi answers. Off by default because it starts child processes.
 	GPU bool
-	// Logf receives one line for each source update that fails. Nil discards them.
+	// Logf receives a line when a source starts to fail, fails another way, or works again. Nil discards them.
 	Logf func(format string, args ...any)
 	// Start starts each program the sampler runs, nvidia-smi among them.
 	Start func(cmd *exec.Cmd) error

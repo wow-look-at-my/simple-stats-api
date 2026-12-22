@@ -3,10 +3,13 @@ package sources
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/wow-look-at-my/simple-stats-api/internal/metrics"
 )
 
 type mockSource struct {
@@ -44,6 +47,23 @@ func TestManagerTickHandlesErrors(t *testing.T) {
 
 	mgr.Tick(context.Background()) // should not panic
 	assert.Equal(t, int32(1), s.updateCount.Load())
+}
+
+func TestManagerLogsAFailureThatStaysOneTime(t *testing.T) {
+	var lines []string
+	mgr := NewManager(metrics.NewRegistry(metrics.Config{Interval: time.Second, HistorySize: 5, Logf: func(format string, args ...any) {
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}}))
+	s := &mockSource{}
+	mgr.Register(s)
+	one, two := errors.New("one"), errors.New("two")
+	for _, err := range []error{nil, one, one, one, two, nil, nil, one} {
+		s.updateErr = err
+		mgr.Tick(context.Background())
+	}
+	assert.Equal(t, []string{
+		"Source update failed: one", "Source update failed: two", "Source update works again after: two", "Source update failed: one",
+	}, lines)
 }
 
 func TestManagerTickSetsSampleTime(t *testing.T) {
