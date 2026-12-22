@@ -23,7 +23,31 @@ type Manager struct {
 	interval time.Duration
 
 	mu      sync.Mutex
-	sources []Source
+	sources []*managed
+}
+
+// managed is a source with the failure of its last update, or "" after one that worked.
+type managed struct {
+	Source
+	failure string
+}
+
+// note logs an update that fails in a new way, and the first that works again. A source that keeps failing the
+// same way says it one time, so a program that runs for weeks does not fill its log.
+func (s *managed) note(err error, logf func(format string, args ...any)) {
+	failure := ""
+	if err != nil {
+		failure = err.Error()
+	}
+	if failure == s.failure {
+		return
+	}
+	if failure == "" {
+		logf("Source update works again after: %s", s.failure)
+	} else {
+		logf("Source update failed: %s", failure)
+	}
+	s.failure = failure
 }
 
 // NewManager creates a manager that ticks at the registry's configured interval.
@@ -35,7 +59,7 @@ func NewManager(reg *metrics.Registry) *Manager {
 func (m *Manager) Register(s Source) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.sources = append(m.sources, s)
+	m.sources = append(m.sources, &managed{Source: s})
 }
 
 // Tick updates all sources concurrently and records the tick time.
@@ -47,11 +71,9 @@ func (m *Manager) Tick(ctx context.Context) {
 	var wg sync.WaitGroup
 	for _, s := range sources {
 		wg.Add(1)
-		go func(src Source) {
+		go func(src *managed) {
 			defer wg.Done()
-			if err := src.Update(ctx); err != nil {
-				m.reg.Logf("Source update failed: %v", err)
-			}
+			src.note(src.Update(ctx), m.reg.Logf)
 		}(s)
 	}
 	wg.Wait()

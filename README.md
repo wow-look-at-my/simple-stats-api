@@ -113,8 +113,8 @@ All origins, methods, and headers are allowed.
 | `network/tx_rate` | bytes_per_sec | Network transmit throughput |
 | `system/load/{1m,5m,15m}` | count | Load average |
 | `system/load/1m_per_core` | count | 1-minute load divided by the core count. Above 1, tasks wait for a CPU |
-| `system/context_switches` | per_sec | Context switches per second, from `ctxt` in `/proc/stat` |
-| `system/procs_running` | count | Tasks that wanted a CPU at the sample, this reader included |
+| `system/context_switches` | per_sec | Context switches per second, from `ctxt` in `/proc/stat`. Absent on macOS |
+| `system/procs_running` | count | Tasks that wanted a CPU at the sample, this reader included. Absent on macOS |
 | `cpu/count` | count | Logical CPUs. `cpu/percent` reaches 100 per CPU |
 | `system/uptime` | seconds | Time since boot |
 | `gpu/{n}/utilization` | percent | GPU core utilization |
