@@ -113,8 +113,8 @@ func (s *SystemSource) tellMissing(stat statCounters) {
 	}
 }
 
-// statCounters is what a /proc/stat file counts for the whole system. A nil counter is one the host does not
-// report. The /proc of a cosmo program on macOS has neither line.
+// statCounters is what a /proc/stat file counts for the whole system. A nil
+// counter is one the host does not report.
 type statCounters struct {
 	// ctxt is the context switches since boot.
 	ctxt *uint64
